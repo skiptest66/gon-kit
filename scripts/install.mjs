@@ -95,9 +95,31 @@ if (exists(settingsPath)) {
 // 2. Runtime → ~/.agents/gon (hooks, statusline, CLI, templates). Keep the user's config.json.
 copyDir(path.join(KIT, 'runtime'), GON_HOME);
 if (!DRY) fs.copyFileSync(path.join(KIT, 'VERSION'), path.join(GON_HOME, 'VERSION'));
-if (!exists(path.join(GON_HOME, 'config.json'))) {
-  write(path.join(GON_HOME, 'config.json'), read(path.join(KIT, 'runtime', 'config.default.json')));
-  did(`Tạo ${path.join(GON_HOME, 'config.json')} (chỉnh ngưỡng, routing ở đây)`);
+const userCfgPath = path.join(GON_HOME, 'config.json');
+if (!exists(userCfgPath)) {
+  write(userCfgPath, read(path.join(KIT, 'runtime', 'config.default.json')));
+  did(`Tạo ${userCfgPath} (chỉnh ngưỡng, routing, mode ở đây)`);
+} else {
+  // v0.1 → v0.2: context limits 100k/150k → 300k/350k, only where the user kept the old defaults.
+  const userCfg = JSON.parse(read(userCfgPath));
+  const ctx = userCfg.context || {};
+  const changes = [];
+  if (ctx.softTokens === 100000 || ctx.hardTokens === 150000) {
+    if (ctx.softTokens === 100000) ctx.softTokens = 300000;
+    if (ctx.hardTokens === 150000) ctx.hardTokens = 350000;
+    userCfg.context = ctx;
+    changes.push(`ngưỡng context ${ctx.softTokens / 1000}k/${ctx.hardTokens / 1000}k`);
+  }
+  // v0.2.0/0.2.1 → v0.2.2: same tool pool for subagents in both modes. Only if the user kept the old default.
+  if (userCfg.free?.tools === 'Bash,Read,Edit,Write,Agent,Skill,ExitPlanMode') {
+    userCfg.free.tools += ',WebFetch,WebSearch';
+    changes.push('free.tools + WebFetch,WebSearch');
+  }
+  if (changes.length) {
+    backup(userCfgPath);
+    write(userCfgPath, JSON.stringify(userCfg, null, 2) + '\n');
+    did(`Cập nhật config.json: ${changes.join('; ')}`);
+  }
 }
 did(`Runtime → ${GON_HOME}`);
 
@@ -184,19 +206,22 @@ for (const [event, groups] of Object.entries(settings.hooks)) {
     .filter((g) => g.hooks.length);
   if (!settings.hooks[event].length) delete settings.hooks[event];
 }
-const add = (event, matcher, file, timeout) =>
-  (settings.hooks[event] ??= []).push({
-    ...(matcher ? { matcher } : {}),
-    hooks: [{ type: 'command', command: node(`hooks/${file}`), timeout }],
-  });
+// `only`: frequent hooks that matter in one mode only are gated in the shell, so the other mode never starts node.
+const add = (event, matcher, file, timeout, only) => {
+  const cmd = node(`hooks/${file}`);
+  const command =
+    only === 'free' ? `test "$GON_MODE" = free && ${cmd} || true` : only === 'structured' ? `test "$GON_MODE" = free || ${cmd}` : cmd;
+  (settings.hooks[event] ??= []).push({ ...(matcher ? { matcher } : {}), hooks: [{ type: 'command', command, timeout }] });
+};
 add('SessionStart', null, 'session-start.mjs', 5);
 add('UserPromptSubmit', null, 'context-nudge.mjs', 5);
 add('PreToolUse', 'Agent|Task', 'route-subagent.mjs', 5);
-add('PreToolUse', 'Read|Bash', 'guard-bigfile.mjs', 5);
-add('PreToolUse', 'ExitPlanMode', 'plan-gate.mjs', 5);
+add('PreToolUse', 'Read|Bash', 'guard-bigfile.mjs', 5); // free: still guards subagents, so no shell gate
+add('PreToolUse', 'ExitPlanMode', 'plan-gate.mjs', 5, 'structured');
+add('PostToolUse', null, 'meter.mjs', 5, 'free');
 add('SubagentStop', null, 'subagent-stop.mjs', 10);
 add('SessionEnd', null, 'session-end.mjs', 10);
-did('Hooks (7) → settings.json');
+did('Hooks (8) → settings.json (meter chỉ cho model chính ở free; plan-gate chỉ ở structured; chặn file lớn: structured + subagent của free)');
 
 settings.env ??= {};
 for (const [key, val] of Object.entries({ CLAUDE_CODE_SUBAGENT_MODEL: 'sonnet', CLAUDE_CODE_SUBAGENT_EFFORT: 'high' })) {
@@ -264,7 +289,7 @@ for (const l of log) console.log('  ✓ ' + l);
 for (const w of warn) console.log('  ! ' + w);
 if (!DRY) {
   console.log(`\nBackup: ${BACKUP}`);
-  console.log('Tiếp theo: khởi động lại Claude Code, chạy `gon doctor`, rồi `gon init` trong repo muốn dùng.');
+  console.log('Tiếp theo: khởi động lại Claude Code, chạy `gon doctor`, `gon init` trong repo muốn dùng. Thử mode free: `gon run free`.');
 }
 
 function findAgentNamed(name, ownDir) {

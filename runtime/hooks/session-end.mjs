@@ -1,5 +1,5 @@
 // SessionEnd: one summary line per session for `gon report`.
-import { readInput, logMetric, summarizeTranscript, expandHome, readState } from '../lib.mjs';
+import { readInput, logMetric, summarizeTranscript, expandHome, readState, mode } from '../lib.mjs';
 
 const input = await readInput();
 const file = expandHome(input.transcript_path);
@@ -8,7 +8,7 @@ let summary = {};
 if (file) {
   try {
     const s = await summarizeTranscript(file);
-    summary = { peak: s.peak, prompts: s.prompts, first: s.first, last: s.last, main: s.main, side: s.side };
+    summary = { firstCtx: s.firstCtx, peak: s.peak, prompts: s.prompts, first: s.first, last: s.last, main: s.main, side: s.side };
   } catch {}
 }
-logMetric({ event: 'session_end', session: input.session_id, reason: input.reason, costUsd: st.cost ?? null, ...summary });
+logMetric({ event: 'session_end', session: input.session_id, mode: mode(), reason: input.reason, costUsd: st.cost ?? null, ...summary });

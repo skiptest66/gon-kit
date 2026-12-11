@@ -2,7 +2,7 @@
 // Also snapshots context size for the context-nudge hook.
 import fs from 'node:fs';
 import path from 'node:path';
-import { readInput, loadConfig, writeState } from './lib.mjs';
+import { readInput, loadConfig, writeState, mode } from './lib.mjs';
 
 const d = await readInput();
 const cfg = loadConfig().context;
@@ -23,8 +23,9 @@ const c = (code, s) => `\x1b[${code}m${s}\x1b[0m`;
 const k = (n) => (n >= 1000 ? `${Math.round(n / 1000)}k` : String(n));
 const ctxColor = tokens >= cfg.hardTokens ? 31 : tokens >= cfg.softTokens ? 33 : 32;
 
-const parts = [`${d.model?.display_name || '?'}${d.effort?.level ? ' ' + d.effort.level : ''}`];
-parts.push(c(ctxColor, `ctx ${k(tokens)}`) + c(90, `/${k(cfg.softTokens)}`));
+const tag = mode() === 'free' ? c(35, 'free') : c(36, 'struct');
+const parts = [`${tag} ${d.model?.display_name || '?'}${d.effort?.level ? ' ' + d.effort.level : ''}`];
+parts.push(c(ctxColor, `ctx ${k(tokens)}`) + c(90, `/${k(cfg.hardTokens)}`));
 if (cost != null) parts.push(`$${cost.toFixed(2)}`);
 const five = d.rate_limits?.five_hour?.used_percentage;
 if (five != null) parts.push(`5h ${Math.round(five)}%`);

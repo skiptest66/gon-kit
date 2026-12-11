@@ -84,9 +84,9 @@ if (PURGE) {
   fs.rmSync(GON_HOME, { recursive: true, force: true });
   done.push(`Xoá ${GON_HOME} (metrics, backup, config)`);
 } else {
-  for (const p of ['hooks', 'bin', 'templates', 'lib.mjs', 'statusline.mjs', 'state', 'install-state.json', 'config.default.json', 'VERSION'])
+  for (const p of ['hooks', 'bin', 'templates', 'profiles', 'lib.mjs', 'statusline.mjs', 'state', 'install-state.json', 'config.default.json', 'VERSION'])
     fs.rmSync(path.join(GON_HOME, p), { recursive: true, force: true });
-  done.push(`Giữ lại ${GON_HOME}: metrics.jsonl, config.json, backups/ (xoá hẳn: --purge)`);
+  done.push(`Giữ lại ${GON_HOME}: metrics.jsonl, bench/, config.json, backups/ (xoá hẳn: --purge)`);
 }
 const agentsDir = path.join(HOME, '.agents');
 if (exists(agentsDir) && !fs.readdirSync(agentsDir).length) fs.rmdirSync(agentsDir);

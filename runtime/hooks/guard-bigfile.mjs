@@ -1,9 +1,11 @@
 // PreToolUse (Read|Bash): keep raw data files out of the context window.
+// Free mode leaves this call to the main model, but subagents (Sonnet/Haiku) keep the guard in both modes.
 import fs from 'node:fs';
 import path from 'node:path';
-import { readInput, emit, loadConfig, logMetric } from '../lib.mjs';
+import { readInput, emit, loadConfig, logMetric, mode } from '../lib.mjs';
 
 const input = await readInput();
+if (mode() === 'free' && !input.agent_id) process.exit(0);
 const ti = input.tool_input || {};
 const cfg = loadConfig().bigFile;
 const cwd = input.cwd || process.cwd();

@@ -1,10 +1,11 @@
 // PreToolUse (ExitPlanMode): one forced self-check before a plan is shown for approval.
 // The first ExitPlanMode in a cooldown window is denied with a checklist; Claude revises and calls it again.
-import { readInput, emit, loadConfig, logMetric, readState, writeState } from '../lib.mjs';
+// Structured mode only: free mode leaves planning entirely to the model.
+import { readInput, emit, loadConfig, logMetric, readState, writeState, mode } from '../lib.mjs';
 
 const input = await readInput();
 const cfg = loadConfig().planGate;
-if (!cfg.enabled) process.exit(0);
+if (!cfg.enabled || mode() === 'free') process.exit(0);
 
 const st = readState(input.session_id);
 if (Date.now() - (st.planGateAt || 0) < cfg.cooldownMinutes * 60_000) process.exit(0);

@@ -91,26 +91,26 @@ test('nudge: soft then hard, user message once per level', () => {
   const s = 's-nudge';
   let f = transcript(dir, [{ type: 'user', message: { content: 'hi' } }, asst('m1', 'claude-opus-5-5', 50_000)]);
   assert.equal(run('hooks/context-nudge.mjs', { session_id: s, transcript_path: f }), null);
-  f = transcript(dir, [asst('m1', 'claude-opus-5-5', 50_000), asst('m2', 'claude-opus-5-5', 120_000)]);
+  f = transcript(dir, [asst('m1', 'claude-opus-5-5', 50_000), asst('m2', 'claude-opus-5-5', 320_000)]);
   const a = run('hooks/context-nudge.mjs', { session_id: s, transcript_path: f });
   assert.match(a.hookSpecificOutput.additionalContext, /soft limit/);
   assert.ok(a.systemMessage);
   const b = run('hooks/context-nudge.mjs', { session_id: s, transcript_path: f });
   assert.ok(b.hookSpecificOutput.additionalContext);
   assert.equal(b.systemMessage, undefined, 'user is told once');
-  f = transcript(dir, [asst('m3', 'claude-opus-5-5', 160_000)]);
+  f = transcript(dir, [asst('m3', 'claude-opus-5-5', 360_000)]);
   const c = run('hooks/context-nudge.mjs', { session_id: s, transcript_path: f });
   assert.match(c.hookSpecificOutput.additionalContext, /hard limit/);
   assert.ok(c.systemMessage);
   // a sidechain entry must not count as main context
-  f = transcript(dir, [asst('m4', 'claude-opus-5-5', 20_000), asst('m5', 'claude-sonnet-5-5', 190_000, 1, { isSidechain: true })]);
+  f = transcript(dir, [asst('m4', 'claude-opus-5-5', 20_000), asst('m5', 'claude-sonnet-5-5', 390_000, 1, { isSidechain: true })]);
   assert.equal(run('hooks/context-nudge.mjs', { session_id: 's-side', transcript_path: f }), null);
 });
 
 test('nudge ignores pre-compaction usage', () => {
   const dir = tmp('gon-tr-');
   const s = 's-compact';
-  const f = transcript(dir, [asst('m1', 'claude-opus-5-5', 170_000)]);
+  const f = transcript(dir, [asst('m1', 'claude-opus-5-5', 370_000)]);
   run('hooks/session-start.mjs', { session_id: s, source: 'compact', cwd: dir });
   assert.equal(run('hooks/context-nudge.mjs', { session_id: s, transcript_path: f }), null);
 });
@@ -120,7 +120,7 @@ test('statusline prints context and feeds the nudge hook', () => {
   const r = spawnSync('node', [path.join(RT, 'statusline.mjs')], {
     input: JSON.stringify({
       session_id: 's-sl', model: { id: 'claude-opus-5-5', display_name: 'Opus' }, effort: { level: 'xhigh' },
-      context_window: { total_input_tokens: 130_000, context_window_size: 200_000 }, cost: { total_cost_usd: 1.234 },
+      context_window: { total_input_tokens: 330_000, context_window_size: 1_000_000 }, cost: { total_cost_usd: 1.234 },
       rate_limits: { five_hour: { used_percentage: 23.5 } }, workspace: { current_dir: KIT },
     }),
     encoding: 'utf8',
@@ -128,10 +128,12 @@ test('statusline prints context and feeds the nudge hook', () => {
   });
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /Opus xhigh/);
-  assert.match(r.stdout, /ctx 130k/);
+  assert.match(r.stdout, /ctx 330k/);
+  assert.match(r.stdout, /\/350k/);
+  assert.match(r.stdout, /struct/);
   assert.match(r.stdout, /\$1\.23/);
   const out = run('hooks/context-nudge.mjs', { session_id: 's-sl' });
-  assert.match(out.hookSpecificOutput.additionalContext, /130k/);
+  assert.match(out.hookSpecificOutput.additionalContext, /330k/);
 });
 
 // ── session-start ──
@@ -146,7 +148,11 @@ test('session start injects progress and next plan task', () => {
   const ctx = out.hookSpecificOutput.additionalContext;
   assert.match(ctx, /Next step: T3/);
   assert.match(ctx, /T2 \[sonnet\] build rollup/);
-  assert.equal(run('hooks/session-start.mjs', { session_id: 's-empty', source: 'startup', cwd: tmp('gon-none-') }), null);
+  assert.match(ctx, /structured mode/, 'structured gets the working-method profile');
+  assert.match(ctx, /soft 300k \/ hard 350k/);
+  const empty = run('hooks/session-start.mjs', { session_id: 's-empty', source: 'startup', cwd: tmp('gon-none-') });
+  assert.match(empty.hookSpecificOutput.additionalContext, /structured mode/);
+  assert.equal(run('hooks/session-start.mjs', { session_id: 's-empty-free', source: 'startup', cwd: tmp('gon-none-') }, { GON_MODE: 'free' }), null, 'free mode: no method injected');
 });
 
 // ── plan-gate ──

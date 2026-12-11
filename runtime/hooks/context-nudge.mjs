@@ -1,20 +1,27 @@
-// UserPromptSubmit: tell Claude (and once, the user) when the session is getting long.
-import { readInput, emit, loadConfig, logMetric, currentContext, readState, writeState } from '../lib.mjs';
+// UserPromptSubmit.
+// Structured: past the soft/hard limit, tell Claude what to do (and the person, once per level).
+// Free: give Claude the meter (facts only) and let it decide.
+import { readInput, emit, loadConfig, logMetric, currentContext, readState, writeState, mode, meterLine, kTok } from '../lib.mjs';
 
 const input = await readInput();
-const cfg = loadConfig().context;
+const cfg = loadConfig();
 const ctx = currentContext(input);
-if (!ctx) process.exit(0);
 
-const k = (n) => `${Math.round(n / 1000)}k`;
-const level = ctx.tokens >= cfg.hardTokens ? 'hard' : ctx.tokens >= cfg.softTokens ? 'soft' : null;
+if (mode() === 'free') {
+  if (ctx) emit({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: meterLine(input, ctx, cfg) } });
+  process.exit(0);
+}
+
+if (!ctx) process.exit(0);
+const { softTokens, hardTokens } = cfg.context;
+const level = ctx.tokens >= hardTokens ? 'hard' : ctx.tokens >= softTokens ? 'soft' : null;
 if (!level) process.exit(0);
 
 const text =
   level === 'hard'
-    ? `[gon] Context is ~${k(ctx.tokens)} tokens (hard limit ${k(cfg.hardTokens)}). Don't start new work. ` +
+    ? `[gon] Context is ~${kTok(ctx.tokens)} tokens (hard limit ${kTok(hardTokens)}). Don't start new work. ` +
       `Answer this message, then do the /wrap steps (rewrite .agents/progress.md) and tell the user to /clear.`
-    : `[gon] Context is ~${k(ctx.tokens)} tokens (soft limit ${k(cfg.softTokens)}). Finish only the current task; ` +
+    : `[gon] Context is ~${kTok(ctx.tokens)} tokens (soft limit ${kTok(softTokens)}). Finish only the current task; ` +
       `don't start the next one in this session. Then suggest /wrap and a fresh session.`;
 
 const st = readState(input.session_id);
@@ -23,8 +30,8 @@ const out = { hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additiona
 if (!shown[level]) {
   out.systemMessage =
     level === 'hard'
-      ? `gon: phiên đã ~${k(ctx.tokens)} token. Nên /wrap rồi /clear ngay sau câu này.`
-      : `gon: phiên đã ~${k(ctx.tokens)} token. Xong việc đang làm thì /wrap và mở phiên mới.`;
+      ? `gon: phiên đã ~${kTok(ctx.tokens)} token. Nên /wrap rồi /clear ngay sau câu này.`
+      : `gon: phiên đã ~${kTok(ctx.tokens)} token. Xong việc đang làm thì /wrap và mở phiên mới.`;
   writeState(input.session_id, { nudged: { ...shown, [level]: Date.now() } });
   logMetric({ event: 'nudge', session: input.session_id, level, tokens: ctx.tokens, source: ctx.source });
 }

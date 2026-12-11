@@ -1,13 +1,22 @@
-// SessionStart: hand the new session its handoff note instead of letting it scan the repo.
+// SessionStart: give the new session its memory (handoff note + next plan task) instead of a repo scan.
+// Structured mode also gets the working-method profile; free mode gets none.
 import fs from 'node:fs';
 import path from 'node:path';
-import { readInput, emit, logMetric, writeState, projectRoot } from '../lib.mjs';
+import { fileURLToPath } from 'node:url';
+import { readInput, emit, logMetric, writeState, readState, projectRoot, mode, loadConfig, kTok } from '../lib.mjs';
 
 const input = await readInput();
 if (input.source === 'compact') writeState(input.session_id, { compactedAt: Date.now() });
+if (!readState(input.session_id).startedAt) writeState(input.session_id, { startedAt: Date.now() });
 
 const root = projectRoot(input.cwd);
 const parts = [];
+
+if (mode() === 'structured' && !input.agent_id) {
+  const { softTokens, hardTokens } = loadConfig().context;
+  const profile = fileURLToPath(new URL('../profiles/structured.md', import.meta.url));
+  parts.push(fs.readFileSync(profile, 'utf8').replace('{{soft}}', kTok(softTokens)).replace('{{hard}}', kTok(hardTokens)).trim());
+}
 
 const progress = path.join(root, '.agents', 'progress.md');
 if (fs.existsSync(progress)) {
@@ -32,5 +41,5 @@ if (fs.existsSync(plansDir)) {
   }
 }
 
-logMetric({ event: 'session_start', session: input.session_id, source: input.source, cwd: root });
+logMetric({ event: 'session_start', session: input.session_id, source: input.source, mode: mode(), bench: !!process.env.GON_BENCH, cwd: root });
 if (parts.length) emit({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: parts.join('\n\n') } });

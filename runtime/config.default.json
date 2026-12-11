@@ -1,4 +1,5 @@
 {
+  "defaultMode": "structured",
   "routing": {
     "enabled": true,
     "overrideMarker": "#opus",
@@ -11,8 +12,15 @@
     "cap": { "implementer": "sonnet", "data-prober": "sonnet" }
   },
   "context": {
-    "softTokens": 100000,
-    "hardTokens": 150000
+    "softTokens": 300000,
+    "hardTokens": 350000
+  },
+  "meter": {
+    "everyTokens": 10000,
+    "everyMinutes": 5
+  },
+  "free": {
+    "tools": "Bash,Read,Edit,Write,Agent,Skill,ExitPlanMode,WebFetch,WebSearch"
   },
   "bigFile": {
     "maxMB": 5,

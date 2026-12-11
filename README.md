@@ -1,91 +1,116 @@
-# gon-kit
+# gon-kit 0.2.2
 
-Bộ cài cho Claude Code trên máy local, giúp agent làm việc **gọn**: subagent chạy đúng model, phiên không kéo dài vô hạn, plan chia nhỏ có điểm dừng, và dữ liệu lớn không bị đổ vào context. Bộ cài chỉ dùng file thường, hook bằng Node và các chuẩn mở (CLAUDE.md/AGENTS.md, Agent Skills, subagents), không có agent nào chạy nền.
+Bộ cài cho Claude Code trên máy local, giờ có **hai mode** để bạn tự kiểm chứng một câu hỏi: harness (prompt dài, workflow, luật dừng, cổng kiểm plan…) giúp model hay trói model?
 
-## Vấn đề của bạn → cơ chế trong kit
+- **structured**: v0.1 như cũ. Plan có tag model, plan-gate, nhắc dừng ở 300k/350k token, chặn đọc file dữ liệu lớn, implementer bị giới hạn ở sonnet.
+- **free**: học theo [microsoft/FreeHand](https://github.com/microsoft/FreeHand). System prompt của Claude Code được thay bằng một bản mô tả runtime khoảng 240 từ, bộ tool thu gọn, và model thấy một **meter** (context, chi phí, subagent, thời gian). Mọi quyết định còn lại là của model: không plan-gate, không luật dừng, không chặn.
 
-| Vấn đề | Cơ chế | Ở đâu |
+Và `gon bench` để so hai mode trên **việc thật trong repo của bạn**, thay vì tin benchmark của người khác.
+
+## Học gì từ FreeHand, và cái gì không chép được
+
+FreeHand giữ phía model cực nhỏ: khoảng 200 từ mô tả, một tool `bash`, model tự đặt timeout, tự sửa transcript của chính nó, và mỗi lượt thấy một dòng meter. Phía con người thì vẫn đầy đủ. Tác giả cũng nói rõ là với model yếu, harness truyền thống vẫn tốt hơn.
+
+| Ý của FreeHand | Trong gon free |
+|---|---|
+| Prompt mô tả, không có luật | ✓ `--system-prompt` thay toàn bộ system prompt của Claude Code bằng `profiles/free-system.md` (điền cwd, ngày, tool, budget) |
+| Ít tool | Gần giống: `Bash,Read,Edit,Write,Agent,Skill,ExitPlanMode,WebFetch,WebSearch`. Giữ Edit/Write để bạn vẫn xem được diff và `/rewind` được (sửa bằng bash thì checkpoint không ghi lại). Giữ WebFetch/WebSearch để subagent có cùng bộ tool ở cả hai mode. Muốn giống hẳn FreeHand thì sửa `free.tools` |
+| Model tự đặt timeout | ✓ Có sẵn trong Bash tool của Claude Code (timeout, chạy nền) |
+| Meter sau mỗi lượt | ✓ Hook PostToolUse in dòng `[meter]` khi context tăng ≥10k hoặc mỗi 5 phút; thêm một dòng mỗi lần bạn gửi prompt |
+| Model tự sửa context của nó | ✗ Claude Code không cho model sửa transcript. Model chỉ kiểm soát được thứ đi *vào* context (cắt output, giao subagent, ghi `.agents/progress.md`). Claude Code vẫn tự compact gần 367K trên model 1M |
+| Không có hook chặn | ✓ Ở free, model chính không bị chặn file lớn và không qua plan-gate. Vẫn giữ quy tắc *hỏi trước* khi xoá volume/prune/force-push, vì đó là ranh giới an toàn của bạn, không phải chiến lược |
+
+**Giữ nguyên ở cả hai mode** (vì là sở thích/yêu cầu của bạn, không phải cách làm): trả lời tiếng Việt, các luật code shape, dữ liệu phải aggregate trong engine, subagent built-in mặc định chạy Sonnet khi model không chỉ định. Subagent (implementer, reviewer, data-prober) vẫn giữ prompt có cấu trúc, đúng với kết quả của FreeHand: model rẻ hơn thì cần khung.
+
+## Hai mode
+
+| | structured | free |
 |---|---|---|
-| Plan bằng Opus xhigh, rồi subagent code cũng chạy Opus xhigh | Hook `route-subagent` đặt `sonnet`/`high` khi Claude không chỉ định model. Agent `implementer` bị giới hạn ở sonnet trừ khi prompt có `#opus`. Opus gọi tường minh (vd. review cuối của superpowers) được giữ nguyên nhưng hạ xuống effort `medium`. Biến env `CLAUDE_CODE_SUBAGENT_MODEL=sonnet` làm lớp dự phòng. | `hooks/route-subagent.mjs`, `agents/gon/implementer.md` |
-| Một phiên chạy rất dài, không biết khi nào dừng | Statusline hiện số token context. Vượt 100k thì Claude được nhắc chỉ làm xong việc hiện tại; vượt 150k thì phải `/wrap` ngay. Bạn chỉ thấy thông báo một lần cho mỗi mức. `/run-plan` luôn dừng ở ranh giới session của plan. | `hooks/context-nudge.mjs`, `statusline.mjs`, `/run-plan` |
-| Plan và chia task chưa kỹ | Lần đầu Claude gọi ExitPlanMode, hook trả về một checklist 6 điểm (tag model, file, Done when, Verify, Stop after, chia session) để Claude tự soát và sửa plan rồi mới trình bạn. `/slice` viết plan theo mẫu có chia session. | `hooks/plan-gate.mjs`, `/slice` |
-| Code vòng vèo: 3–4 hop mới tới logic, hàm dùng 1 chỗ vẫn tách, const tràn lan | Các luật "code shape" ngắn, luôn nạp, dành cho đúng những lỗi bạn kể. Ponytail lo phần *ít code*, kit lo phần *hình dạng code*. `reviewer` (context mới) chấm theo đúng các luật đó. | `~/.agents/AGENTS.md`, `agents/gon/reviewer.md` |
-| Dữ liệu chục–trăm triệu dòng, dashboard, Excel → web, API tự tạo báo cáo | Agent `data-prober` (DuckDB) chỉ trả bản tóm tắt. Hook chặn việc `Read`/`cat` file dữ liệu lớn. Skill `big-data` có 3 tài liệu tham khảo (rollup/aggregation, query API mở, Excel → web) và script `xlsx_inventory.py` liệt kê sheet, table, pivot, chart, công thức và giá trị golden. | `agents/gon/data-prober.md`, `skills/big-data/` |
-| Phiên mới phải đọc lại cả repo | Hook SessionStart nạp `.agents/progress.md` và task kế tiếp của plan. `/wrap` viết file đó trước khi đóng phiên. | `hooks/session-start.mjs`, `/wrap` |
+| Mở bằng | `claude` hoặc `gon run structured` | `gon run free` |
+| System prompt | Của Claude Code + profile structured (SessionStart) | ~240 từ mô tả runtime (`profiles/free-system.md`) |
+| Tool | Đầy đủ | `free.tools` trong config |
+| Context | Nhắc khi qua 300k (làm xong việc đang dở), 300k–350k (phải `/wrap`) | Meter: chỉ báo số, model tự quyết |
+| Plan | Plan-gate checklist 6 điểm trước khi trình | Model tự quyết |
+| File dữ liệu lớn | Chặn `Read`/`cat` file >5 MB | Không chặn model chính; subagent vẫn bị chặn |
+| Subagent | Mặc định sonnet; implementer bị giới hạn ở sonnet trừ khi có `#opus` | Mặc định sonnet khi bỏ trống; chọn tường minh thì giữ nguyên |
+| Bộ nhớ | `.agents/progress.md` + task kế tiếp được nạp đầu phiên | Như structured |
 
-## Yêu cầu
-- Node.js ≥ 18 trong PATH của shell không tương tác, vì hook chạy bằng `node` (dùng nvm/Nix thì kiểm tra `bash -c 'command -v node'`)
-- Claude Code ≥ 2.1.292 (để hook đặt được `effort` cho subagent; `gon doctor` sẽ kiểm tra)
-- Khuyến nghị: `duckdb` CLI (cho data-prober), `python3` (cho xlsx_inventory.py)
+### Subagent (Sonnet/Haiku) trong free mode
+- **System prompt không đổi.** Subagent luôn chạy prompt riêng của nó (định nghĩa agent + thông tin môi trường), không dùng system prompt của phiên chính, nên việc thay prompt ở free không chạm tới chúng. Ngoại lệ là *fork*: fork thừa hưởng prompt và model của phiên chính (Opus), nên không bao giờ chạy Sonnet/Haiku.
+- **Hook:** hook của tool cũng chạy bên trong subagent. Meter chỉ gửi cho model chính, và chặn đọc file lớn vẫn áp dụng cho subagent ở cả hai mode (model rẻ hơn thì giữ khung).
+- **Tool:** subagent nào không khai `tools` (implementer, general-purpose) sẽ thừa hưởng bộ tool của phiên chính, tức là bị thu gọn theo `free.tools`. Với implementer, data-prober và reviewer thì không mất gì đáng kể (chúng chỉ cần Bash/Read/Edit/Write). Từ 0.2.2, `free.tools` mặc định có sẵn `WebFetch,WebSearch`, nên subagent general-purpose có cùng bộ tool hữu ích ở cả hai mode; đổi lại, model chính cũng có hai tool đó. Bỏ hai tool này khỏi `free.tools` nếu muốn sát FreeHand hơn.
 
-## Cài
+Ngưỡng **300k / 350k** nằm ngay dưới điểm Claude Code tự compact trên model 1M (khoảng 367K), nên phiên được bàn giao gọn trước khi bị nén.
+
+## Cài / nâng cấp
 ```bash
-unzip gon-kit.zip && cd gon-kit
-./install.sh --dry-run     # xem trước sẽ đổi gì
-./install.sh               # cài (tự backup vào ~/.agents/gon/backups/)
-gon doctor                 # kiểm tra + ước lượng token luôn nạp mỗi phiên
+unzip gon-kit-0.2.0.zip && cd gon-kit
+./install.sh --dry-run
+./install.sh          # nâng cấp từ 0.1 tại chỗ: giữ config của bạn, nâng 100k/150k → 300k/350k
+gon doctor
 ```
-Sau đó khởi động lại Claude Code. Nếu `gon` chưa có trong PATH, thêm `export PATH="$HOME/.local/bin:$PATH"`.
+Nếu bạn chưa sửa `~/.agents/AGENTS.md`, nó được thay bằng bản 0.2 (chỉ còn sở thích; luật chiến lược chuyển sang profile structured). Nếu bạn đã sửa thì giữ nguyên, bản mới nằm ở `AGENTS.gon-new.md`.
 
-Trình cài **không ghi đè** đồ của bạn. Nếu bạn đã có statusline, skill trùng tên, agent trùng tên hay `~/.agents/AGENTS.md`, nó giữ bản của bạn và in cảnh báo. Với `settings.json`, nó chỉ thêm hook, env và quy tắc `ask` của mình rồi ghi lại đã thêm gì. Chạy lại `./install.sh` để cập nhật. Gỡ: `./uninstall.sh` (thêm `--purge` để xoá cả metrics, backup và config).
+Yêu cầu: Node ≥ 18 trong PATH của shell không tương tác, Claude Code ≥ 2.1.292, git (cho bench). Khuyến nghị duckdb và python3.
+
+## Dùng hằng ngày
+```bash
+gon run free                      # phiên free trong thư mục hiện tại
+gon run free "sửa rollup quý"      # kèm prompt; mọi tham số khác được chuyển thẳng cho claude
+gon run                           # theo mode mặc định (gon mode free | gon mode structured)
+alias cf='gon run free'           # nếu thích
+```
+Statusline hiện mode (`free`/`struct`), model, effort và `ctx 182k/350k`.
+
+## Thử nghiệm A/B: `gon bench`
+Chạy cùng một việc ở từng mode, mỗi lần trên một git worktree sạch từ HEAD, dùng cùng model và effort, thứ tự xen kẽ để bớt thiên lệch:
+```bash
+gon bench docs/tasks/quarter-rollup.md --runs 3 --model opus --effort xhigh \
+  --allow "Bash(cargo *),Bash(pnpm *),Bash(docker compose exec *)" \
+  --setup "pnpm install --frozen-lockfile" --budget 8
+```
+Mỗi lần chạy ghi lại: verify đúng/sai (`scripts/verify` hoặc `--verify`), $, phút, số turn, context đỉnh, **prefix** (context của call đầu = system prompt + tool + hướng dẫn), +/- dòng code, số file, subagent theo model. Kết quả nằm trong `~/.agents/gon/bench/*.jsonl`.
+
+Quy trình gợi ý để có kết luận đáng tin:
+1. Chọn 3–5 việc tiêu biểu, mỗi việc có tiêu chí đúng/sai chạy được (test, verify, golden number). Ví dụ: một rollup quý trên dữ liệu mẫu, một endpoint query DSL, một màn Excel → web, một lần refactor bỏ lớp pass-through.
+2. `--runs 3` trở lên cho mỗi việc. Kết quả của một lần chạy thì nhiễu nhiều hơn chênh lệch giữa hai mode.
+3. So theo thứ tự: verify pass trước, rồi $ và phút, rồi +/- dòng. Số dòng thêm ít hơn mà verify vẫn qua đúng là "code gọn" mà bạn muốn.
+4. Mở `--keep` vài lần để tự đọc diff: số liệu không nói được code nào dễ đọc hơn.
+
+`-p` không hỏi quyền được, nên lệnh nào agent cần chạy phải nằm trong `--allow` (hoặc trong allow rule của bạn). `--yolo` bỏ qua mọi hỏi quyền: chỉ dùng trong container/VM.
+
+## Đánh giá dài hạn: `gon report`
+`gon report --days 14` giờ tách cột **Trước khi cài · Sau · structured · Sau · free** (phiên bench không tính). Có thêm dòng "Call đầu tiên (prefix)", cho thấy mỗi mode tốn bao nhiêu token trước khi model đọc việc.
+
+## Vấn đề ban đầu → cơ chế (cả hai mode trừ khi ghi khác)
+| Vấn đề | Cơ chế |
+|---|---|
+| Subagent code chạy Opus xhigh | Built-in subagent không chỉ định model → sonnet (hook + `CLAUDE_CODE_SUBAGENT_MODEL`). structured: implementer bị giới hạn ở sonnet; meter của free cho model thấy subagent đang chạy model nào |
+| Phiên dài không biết dừng | structured: nhắc ở 300k/350k + `/run-plan` dừng ở ranh giới session. free: meter + budget 350k, model tự quyết |
+| Plan chưa kỹ | structured: plan-gate + `/slice`. free: không can thiệp (để kiểm chứng xem có cần không) |
+| Code vòng vèo | Luật code shape trong `~/.agents/AGENTS.md` (cả hai mode) + reviewer |
+| Dữ liệu lớn | `data-prober`, skill `big-data`, `xlsx_inventory.py` (cả hai); chặn đọc file lớn chỉ ở structured |
 
 ## Cài xong có gì
 ```
-~/.agents/AGENTS.md              luật chung (~45 dòng), import từ ~/.claude/CLAUDE.md
-~/.agents/gon/                   hooks, statusline, CLI `gon`, config.json, metrics.jsonl
-~/.claude/agents/gon/            implementer (sonnet/high) · reviewer (opus/medium, read-only) · data-prober (sonnet/medium)
-~/.claude/skills/                /slice · /run-plan · /wrap  (chỉ bạn gọi, mô tả không nằm trong context) · big-data (Claude tự gọi)
-~/.claude/rules/gon-*.md         luật Rust / TS / React-Solid / SQL, chỉ nạp khi Claude đụng file đuôi tương ứng
-~/.claude/settings.json          + 7 hook, statusline, env subagent, hỏi trước khi xoá volume/prune/force-push
-```
-
-## Dùng cho một repo
-```bash
-cd ~/code/your-repo && gon init
-```
-Lệnh này tạo `AGENTS.md` (điền sẵn lệnh dev/test phát hiện được), `scripts/verify` (Rust: fmt + clippy + test; JS: lint + typecheck + test theo package manager trong lockfile; dừng ở bước lỗi đầu tiên và chỉ in 60 dòng cuối), `.agents/progress.md`, `.agents/plans/` và `.agents/decisions/`. Bạn sửa mục "What this is" và "Map" trong AGENTS.md (5 phút). Nếu test phải chạy trong container: `RUN="docker compose exec -T app" scripts/verify`.
-
-## Hai cách làm việc (dùng thử cả hai)
-
-**A. Giữ flow superpowers như cũ.** Brainstorm → writing-plans → subagent-driven-development vẫn chạy bình thường. Hook đứng giữa sẽ tự đặt model cho các subagent mà superpowers dispatch, nhắc khi context dài và chặn đọc file lớn.
-
-**B. Flow gọn của kit**
-```
-/slice docs/spec-dashboard-doanh-thu.md   → plan trong .agents/plans/, mỗi task có [model], Verify, chia session
-/run-plan                                 → chạy session 1 bằng implementer, reviewer chấm, rồi DỪNG
-/wrap  rồi /clear                         → ghi progress.md, mở phiên mới
-/run-plan                                 → session 2…
-```
-Lập plan bằng Opus xhigh là hợp lý. Khi `/run-plan`, phần code đi qua implementer (sonnet), còn phiên chính chỉ điều phối nên context tăng chậm.
-
-## Đánh giá sau 1–2 tuần
-```bash
-gon report --days 14
-```
-Lệnh này đọc trực tiếp transcript trong `~/.claude/projects/`, nên có số liệu **trước khi cài** để so luôn mà không phải chờ. Các chỉ số in ra: số phiên, context đỉnh (trung vị/p90), % phiên vượt 100k, lượt gọi và output token theo model ở main và ở subagent, % lượt subagent chạy trên Opus. Phần "sau khi cài" có thêm số lần hook sửa model, số lần nhắc context, số lần plan-gate chạy và số lần chặn đọc file lớn.
-
-Nên nhìn vào:
-- **% lượt subagent trên opus**: mục tiêu gần 0, trừ review cuối.
-- **Context đỉnh p90 và % phiên vượt 100k**: phải giảm rõ.
-- **Chất lượng**: số lần bạn phải sửa tay sau `/run-plan`, và reviewer có bắt được lỗi thật không. Phần này `gon report` không đo được, bạn ghi lại vài dòng.
-
-Muốn thấy USD thì thêm giá (USD/1M token) vào `~/.agents/gon/config.json`:
-```json
-"prices": { "opus": { "input": 0, "cacheRead": 0, "cacheWrite": 0, "output": 0 }, "sonnet": { ... } }
+~/.agents/AGENTS.md                 sở thích chung (cả hai mode), import từ ~/.claude/CLAUDE.md
+~/.agents/gon/profiles/             structured.md (nạp ở structured) · free-system.md (system prompt của free)
+~/.agents/gon/                      hooks, statusline, CLI gon, config.json, metrics.jsonl, bench/
+~/.claude/agents/gon/               implementer (sonnet/high) · reviewer (opus/medium) · data-prober (sonnet/medium)
+~/.claude/skills/                   /slice · /run-plan · /wrap (bạn gọi) · big-data (model tự gọi)
+~/.claude/rules/gon-*.md            luật Rust / TS / React-Solid / SQL theo đuôi file
+~/.claude/settings.json             8 hook (meter: chỉ model chính ở free; plan-gate: chỉ structured; chặn file lớn: structured + subagent của free), statusline, env, hỏi trước thao tác phá dữ liệu
 ```
 
 ## Tinh chỉnh (`~/.agents/gon/config.json`)
-- `context.softTokens` / `hardTokens`: ngưỡng nhắc (mặc định 100k / 150k)
-- `routing.fillMissing`: model/effort mặc định cho từng loại subagent built-in (`general-purpose`, `claude`, `Explore`)
-- `routing.cap`: trần model theo agent (`implementer: sonnet`). Thêm `"general-purpose": "sonnet"` nếu muốn cấm hẳn Opus cho subagent.
-- `routing.effortByModel`: effort khi subagent chạy khác model với phiên chính
-- `bigFile.maxMB`: ngưỡng chặn đọc file dữ liệu (mặc định 5 MB)
-- `planGate.enabled`: tắt checklist plan nếu thấy phiền
-
-Luật trong `~/.agents/AGENTS.md` là của bạn, cứ sửa thẳng (mặc định trả lời bằng tiếng Việt, code và commit bằng tiếng Anh). Trình cài sẽ không ghi đè bản bạn đã sửa.
+- `defaultMode`: mode của `gon run` khi không ghi rõ
+- `context.softTokens` / `hardTokens`: 300000 / 350000 (budget trong meter của free = hardTokens)
+- `meter.everyTokens` / `everyMinutes`: tần suất dòng meter ở free (mặc định 10k / 5 phút)
+- `free.tools`: bộ tool của free. Thử `"Bash,Agent"` nếu muốn sát FreeHand nhất
+- `routing.*`, `bigFile.*`, `planGate.*`: như 0.1 (chỉ áp dụng ở structured, trừ `fillMissing`)
 
 ## Giới hạn cần biết
-- Hook được kiểm thử bằng input giả theo đúng schema trong tài liệu Claude Code (`node --test test/*.test.mjs`), chưa qua phiên thật trên máy bạn. Lần đầu dùng, hãy xem `~/.agents/gon/metrics.jsonl` để chắc hook có chạy.
-- Định dạng transcript không phải API công khai, nên số trong `gon report` là ước lượng. So trước và sau thì vẫn đáng tin hơn là đọc từng con số tuyệt đối.
-- Plan-gate tốn thêm một lượt mỗi plan (trong vòng 30 phút chỉ chạy một lần).
-- Hook đọc/ghi trong `~/.agents/gon/`, không gửi gì ra mạng.
+- Các con số của FreeHand là do tác giả tự báo cáo, đo trên benchmark tác vụ terminal, không phải phiên làm việc có người cùng tham gia trong repo của bạn. `gon bench` có mặt vì lý do đó.
+- Free mode trong Claude Code chỉ là bản *gần đúng* của FreeHand: model không tự sửa được context, và mô tả các tool của Claude Code (nằm ngoài system prompt) vẫn còn.
+- Hook và launcher được kiểm thử bằng input giả và một `claude` giả (`node --test test/*.test.mjs`), chưa qua phiên thật. Lần đầu dùng `gon run free`, hãy hỏi model "system prompt của bạn nói gì về tool?" để chắc prompt đã được thay, và xem `~/.agents/gon/metrics.jsonl` có ghi `"mode":"free"`.
+- Free tắt chặn đọc file lớn. Với dữ liệu thật, dùng free trong repo có dữ liệu mẫu nhỏ trước.

@@ -26,6 +26,23 @@ function merge(base, over) {
 }
 const isObj = (v) => v && typeof v === 'object' && !Array.isArray(v);
 
+// The launcher (`gon run free`) sets GON_MODE=free; a plain `claude` session is structured.
+export const mode = () => (process.env.GON_MODE === 'free' ? 'free' : 'structured');
+
+export const kTok = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(2)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n));
+
+// FreeHand-style meter: facts only, no instruction.
+export function meterLine(input, ctx, cfg) {
+  const st = readState(input.session_id);
+  const parts = [`context ${ctx ? kTok(ctx.tokens) : '?'} (budget ${kTok(cfg.context.hardTokens)})`];
+  if (st.cost != null) parts.push(`cost $${Number(st.cost).toFixed(2)}`);
+  const subs = Object.entries(st.subagents || {});
+  if (subs.length) parts.push(`subagents ${subs.reduce((n, [, c]) => n + c, 0)} (${subs.map(([m, c]) => `${m} ${c}`).join(', ')})`);
+  if (st.startedAt) parts.push(`${Math.max(0, Math.round((Date.now() - st.startedAt) / 60000))} min`);
+  if (st.toolCalls) parts.push(`${st.toolCalls} tool calls`);
+  return `[meter] ${parts.join(' · ')}`;
+}
+
 export async function readInput() {
   let raw = '';
   for await (const chunk of process.stdin) raw += chunk;
@@ -141,6 +158,7 @@ export async function summarizeTranscript(file) {
   let first = null;
   let last = null;
   let peak = 0;
+  let firstCtx = null; // context of the first main call ≈ system prompt + tools + instructions + first message
   const rl = readline.createInterface({ input: fs.createReadStream(file), crlfDelay: Infinity });
   for await (const line of rl) {
     if (!line) continue;
@@ -159,9 +177,12 @@ export async function summarizeTranscript(file) {
     if (e.type !== 'assistant' || !msg?.usage || msg.model === '<synthetic>') continue;
     const id = msg.id || e.requestId || e.uuid;
     (e.isSidechain ? side : main).set(id, { model: msg.model, usage: msg.usage });
-    if (!e.isSidechain) peak = Math.max(peak, contextOf(msg.usage));
+    if (!e.isSidechain) {
+      peak = Math.max(peak, contextOf(msg.usage));
+      firstCtx ??= contextOf(msg.usage);
+    }
   }
-  return { main: byModel(main), side: byModel(side), prompts, first, last, peak };
+  return { main: byModel(main), side: byModel(side), prompts, first, last, peak, firstCtx };
 }
 
 function byModel(map) {
