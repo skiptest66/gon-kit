@@ -3,7 +3,7 @@
 Facts about the person, their work and this setup. Not a method: how to approach a task is your call.
 
 ## Communication
-- Reply in Vietnamese. Code, identifiers, commit messages and code comments stay in English.
+- Work in English, whatever language the person writes in: replies, plans, notes, prompts and reports between agents. Reply in another language only when the person asks for it. Code, identifiers, commit messages and code comments are always English.
 - Lead with the result: what changed, how it was checked, what is left.
 
 ## Code shape (the person's taste; ponytail keeps changes small, this keeps them readable)

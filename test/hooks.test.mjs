@@ -58,18 +58,18 @@ test('passing the limit and the max: reported at once, the person told once per 
   post(340_000);
   const soft = post(351_000);
   assert.match(soft.hookSpecificOutput.additionalContext, /context 351k \(limit 350k, max 400k: past limit\)/, '+11k but crossing the limit is never throttled');
-  assert.match(soft.systemMessage, /qua ngưỡng 350k/);
+  assert.match(soft.systemMessage, /past the 350k limit/);
   assert.equal(post(352_000), null, 'same level: throttled again');
   const hard = post(401_000);
   assert.match(hard.hookSpecificOutput.additionalContext, /past max\)/);
-  assert.match(hard.systemMessage, /mức trần 400k/);
+  assert.match(hard.systemMessage, /past the 400k max/);
   const prompt = run('hooks/meter.mjs', { session_id: s, hook_event_name: 'UserPromptSubmit', transcript_path: ctxFile(dir, 402_000) });
   assert.equal(prompt.systemMessage, undefined, 'told once');
   run('hooks/session-start.mjs', { session_id: s, source: 'compact', cwd: dir });
   assert.equal(post(380_000), null, 'pre-compaction usage: nothing measured, nothing said');
   const later = { timestamp: new Date(Date.now() + 60_000).toISOString() }; // usage written after the compaction
   const again = run('hooks/meter.mjs', { session_id: s, hook_event_name: 'PostToolUse', transcript_path: ctxFile(dir, 355_000, later) });
-  assert.match(again.systemMessage, /qua ngưỡng/, 'a new crossing after /compact is reported again');
+  assert.match(again.systemMessage, /past the 350k limit/, 'a new crossing after /compact is reported again');
 });
 
 test('meter at each prompt: the model gets facts, never an order, however large the context', () => {
@@ -79,7 +79,7 @@ test('meter at each prompt: the model gets facts, never an order, however large 
   assert.equal(out.hookSpecificOutput.hookEventName, 'UserPromptSubmit');
   assert.match(out.hookSpecificOutput.additionalContext, /^\[meter\] context 900k \(limit 350k, max 400k: past max\)/);
   assert.doesNotMatch(out.hookSpecificOutput.additionalContext, /wrap|finish|stop|clear/i, 'what to do is in AGENTS.md');
-  assert.match(out.systemMessage, /mức trần/, 'the person is told, in Vietnamese');
+  assert.match(out.systemMessage, /past the 400k max/, 'the person is told');
   assert.equal(run('hooks/meter.mjs', { session_id: 's-p1', hook_event_name: 'UserPromptSubmit', transcript_path: ctxFile(dir, 900_000) }).hookSpecificOutput.hookEventName, 'UserPromptSubmit', 'not throttled at prompts');
 });
 

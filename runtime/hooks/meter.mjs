@@ -2,7 +2,7 @@
 // Facts the model can't see on its own: context size against the person's limits (context.softTokens /
 // hardTokens), cost, finished subagents, time. What to do about them is in ~/.agents/AGENTS.md, not here.
 // After tool calls it is throttled (context grew by meter.everyTokens, or meter.everyMinutes passed) except when
-// a limit is first passed; at each prompt it is always sent. The person is told once per limit, in Vietnamese.
+// a limit is first passed; at each prompt it is always sent. The person is told once per limit.
 import { readInput, emit, loadConfig, currentContext, readState, writeState, meterLine, limitLevel, kTok } from '../lib.mjs';
 
 const input = await readInput();
@@ -34,7 +34,7 @@ const out = { hookSpecificOutput: { hookEventName: event, additionalContext: met
 if (crossed) {
   out.systemMessage =
     level === 'max'
-      ? `gon: phiên đã ~${kTok(tokens)} token, qua mức trần ${kTok(cfg.context.hardTokens)}. Nên /wrap rồi /clear.`
-      : `gon: phiên đã ~${kTok(tokens)} token, qua ngưỡng ${kTok(cfg.context.softTokens)}. Xong phần việc đang làm thì /wrap.`;
+      ? `gon: session at ~${kTok(tokens)} tokens, past the ${kTok(cfg.context.hardTokens)} max. /wrap, then /clear.`
+      : `gon: session at ~${kTok(tokens)} tokens, past the ${kTok(cfg.context.softTokens)} limit. /wrap once the work in hand is done.`;
 }
 emit(out);

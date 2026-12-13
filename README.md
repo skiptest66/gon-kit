@@ -8,7 +8,7 @@ Model frontier giỏi lên nhanh hơn mọi quy trình viết tay. Một luật 
 
 | gon thêm | Vì sao model không tự có |
 |---|---|
-| **Sở thích và bối cảnh của bạn** (`~/.agents/AGENTS.md`): tiếng Việt, code shape, dữ liệu 1e7–1e8 dòng, ngân sách độ dài phiên, ranh giới an toàn | Đó là chuyện của bạn, không suy ra được từ code |
+| **Sở thích và bối cảnh của bạn** (`~/.agents/AGENTS.md`): ngôn ngữ (mặc định tiếng Anh), code shape, dữ liệu 1e7–1e8 dòng, ngân sách độ dài phiên, ranh giới an toàn | Đó là chuyện của bạn, không suy ra được từ code |
 | **Thông tin về runtime**: subagent built-in chạy Sonnet, agent nào chạy model nào | Model không thấy biến môi trường hay frontmatter của agent |
 | **Meter**: context so với ngưỡng/trần của bạn, chi phí, subagent đã xong theo model, thời gian | Claude Code không cho model thấy các con số này |
 | **Bộ nhớ giữa các phiên**: `.agents/progress.md` và plan đang dở, nạp đầu phiên | Mỗi phiên mới bắt đầu trắng |
@@ -28,6 +28,7 @@ Những gì gon **không** làm nữa: chèn quy trình làm việc, chặn hay 
 | Hook nhắc context tự ra lệnh ở 300k/350k, chỉ ở structured | Ngưỡng 350k / trần 400k là ngân sách của bạn trong AGENTS.md. Meter ở mọi mode báo context so với hai mốc này; lúc vượt mốc thì báo ngay, và bạn nhận một dòng thông báo | Tách *luật* (của bạn, nằm một chỗ, sửa được) khỏi *số liệu* (của hook). Model biết vì sao phải dừng, nên dừng ở chỗ hợp lý thay vì dừng máy móc |
 | `/slice` có khuôn cứng (≤5 file, tag model, ≤6 task/phiên) + `/run-plan` | `/slice` chỉ giữ thứ giúp việc nối được qua các phiên (checkbox, mỗi bước tự hiểu được). Bỏ `/run-plan` | Cách chia và giao việc là của model |
 | `reviewer` "dùng sau mỗi task" | `reviewer` là lựa chọn, review được cả **plan trước khi code** | Ý tưởng từ elephant-goldfish-model: review trong cùng context không phải là mắt mới |
+| AGENTS.md: "Reply in Vietnamese" | Mặc định làm và trả lời bằng **tiếng Anh**, kể cả khi bạn viết tiếng Việt. Muốn ngôn ngữ khác thì yêu cầu. Code, commit, comment luôn bằng tiếng Anh | Kit không gắn với một ngôn ngữ. Báo cáo giữa các agent (reviewer → model chính) không bị viết lại sang tiếng Việt, vốn tốn token hơn mà không ai đọc |
 | `gon report` không tách chi phí theo model | Có dòng **Chi phí theo model** (gồm cả subagent) | Trả lời thẳng câu "đẩy việc sang Sonnet có rẻ hơn không" |
 | 8 hook; ở mode mặc định, hook chặn file lớn chạy node ở mỗi lần Read/Bash | 5 hook; meter chạy node ở **mọi** lời gọi tool (~50 ms mỗi lần, mới ở mode mặc định) | Đổi 50 ms lấy việc model thấy số liệu ở mọi mode |
 
