@@ -57,7 +57,7 @@ test('gon run free replaces the system prompt and trims tools; native passes thr
   assert.match(prompt, /\[meter\]/);
   assert.doesNotMatch(prompt, /\{\{|budget/);
   assert.ok(prompt.split(/\s+/).length < 300, 'runtime description stays short');
-  assert.equal(free.args[free.args.indexOf('--tools') + 1], 'Bash,Read,Edit,Write,Agent,Skill,ExitPlanMode,WebFetch,WebSearch');
+  assert.equal(free.args[free.args.indexOf('--tools') + 1], 'Bash,Read,Edit,Write,Agent,Skill,ExitPlanMode,WebFetch,WebSearch,AskUserQuestion');
   assert.deepEqual(native.args, ['--resume']);
   assert.equal(native.mode, 'native');
   assert.deepEqual(dflt, { ...native }, 'default mode is native');

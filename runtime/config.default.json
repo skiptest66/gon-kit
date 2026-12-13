@@ -10,7 +10,7 @@
     "everyMinutes": 10
   },
   "free": {
-    "tools": "Bash,Read,Edit,Write,Agent,Skill,ExitPlanMode,WebFetch,WebSearch",
+    "tools": "Bash,Read,Edit,Write,Agent,Skill,ExitPlanMode,WebFetch,WebSearch,AskUserQuestion",
     "bareTools": "Bash,Agent"
   }
 }
