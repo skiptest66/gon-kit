@@ -46,9 +46,9 @@ test('install → reinstall → uninstall leaves user config as it was', () => {
   assert.equal(s.statusLine.command, '~/my-status.sh', 'user statusline kept');
   assert.equal(s.env.FOO, '1');
   assert.equal(s.env.CLAUDE_CODE_SUBAGENT_MODEL, 'sonnet');
-  assert.equal(s.hooks.PreToolUse.length, 3, 'user hook + 2 gon matchers (big-file guard is opt-in)');
+  assert.deepEqual(s.hooks.PreToolUse, userSettings.hooks.PreToolUse, 'gon adds no PreToolUse hook: nothing is blocked or rewritten');
   assert.ok(s.hooks.SessionEnd && s.hooks.SubagentStop && s.hooks.UserPromptSubmit && s.hooks.SessionStart && s.hooks.PostToolUse);
-  assert.match(s.hooks.PostToolUse[0].hooks[0].command, /^test "\$GON_MODE" = free && node /);
+  assert.match(s.hooks.PostToolUse[0].hooks[0].command, /^node ".*meter\.mjs"$/);
   assert.ok(s.permissions.ask.includes('Bash(docker volume rm *)'));
   assert.match(fs.readFileSync(path.join(claude, 'CLAUDE.md'), 'utf8'), /@~\/\.agents\/AGENTS\.md/);
   assert.ok(fs.existsSync(path.join(home, '.agents', 'AGENTS.md')));
@@ -66,7 +66,7 @@ test('install → reinstall → uninstall leaves user config as it was', () => {
 
   // gon doctor runs against the installed copy.
   const doc = sh(path.join(home, '.local', 'bin', 'gon'), ['doctor'], home);
-  assert.match(doc, /7\/7 hook/);
+  assert.match(doc, /5\/5 hook/);
   assert.match(doc, /TỔNG/);
 
   sh('bash', ['uninstall.sh'], home);
@@ -90,4 +90,53 @@ test('fresh machine: install creates CLAUDE.md and uninstall --purge removes eve
   assert.ok(!fs.existsSync(path.join(claude, 'CLAUDE.md')));
   assert.ok(!fs.existsSync(path.join(home, '.agents')));
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(claude, 'settings.json'), 'utf8')), {});
+});
+
+test('upgrade from 0.2: old hooks, /run-plan and retired config keys are cleaned up', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'gon-upgrade-'));
+  const claude = path.join(home, '.claude');
+  const gonHome = path.join(home, '.agents', 'gon');
+  const oldHook = (file, gate) => ({ type: 'command', command: `${gate}node "${path.join(gonHome, 'hooks', file)}"`, timeout: 5 });
+  fs.mkdirSync(path.join(gonHome, 'hooks'), { recursive: true });
+  fs.writeFileSync(path.join(gonHome, 'hooks', 'plan-gate.mjs'), '');
+  fs.mkdirSync(path.join(claude, 'skills', 'run-plan'), { recursive: true });
+  fs.writeFileSync(path.join(claude, 'skills', 'run-plan', 'SKILL.md'), '---\nname: run-plan\n---\n');
+  fs.writeFileSync(path.join(claude, 'skills', 'run-plan', '.gon-kit'), '0.2.2');
+  fs.writeFileSync(path.join(claude, 'settings.json'), JSON.stringify({
+    hooks: {
+      PreToolUse: [
+        { matcher: 'ExitPlanMode', hooks: [oldHook('plan-gate.mjs', 'test "$GON_MODE" = free || ')] },
+        { matcher: 'Read|Bash', hooks: [oldHook('guard-bigfile.mjs', '')] },
+      ],
+      PostToolUse: [{ hooks: [oldHook('meter.mjs', 'test "$GON_MODE" = free && ')] }],
+    },
+  }));
+  fs.writeFileSync(path.join(gonHome, 'config.json'), JSON.stringify({ defaultMode: 'structured', context: { softTokens: 250000 }, planGate: { enabled: true }, meter: { everyTokens: 5000 } }));
+  fs.writeFileSync(path.join(gonHome, 'install-state.json'), JSON.stringify({ version: '0.2.2', installedAt: '2026-12-01T00:00:00Z', claudeDir: claude, dirs: [path.join(claude, 'skills', 'run-plan')] }));
+
+  const out = sh('bash', ['install.sh'], home);
+  assert.match(out, /Gỡ skill cũ/);
+  const s = JSON.parse(fs.readFileSync(path.join(claude, 'settings.json'), 'utf8'));
+  assert.equal(s.hooks.PreToolUse, undefined, 'plan-gate and big-file guard are gone');
+  assert.equal(s.hooks.PostToolUse.length, 1);
+  assert.ok(!fs.existsSync(path.join(claude, 'skills', 'run-plan')));
+  assert.ok(!fs.existsSync(path.join(gonHome, 'hooks', 'plan-gate.mjs')));
+  const cfg = JSON.parse(fs.readFileSync(path.join(gonHome, 'config.json'), 'utf8'));
+  assert.deepEqual(cfg, { defaultMode: 'native', meter: { everyTokens: 5000 } }, 'retired keys dropped, user tuning kept');
+  assert.equal(JSON.parse(fs.readFileSync(path.join(gonHome, 'install-state.json'), 'utf8')).installedAt, '2026-12-01T00:00:00Z', 'report keeps the first install date');
+});
+
+test('a broken config.json stops the installer before anything is removed', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'gon-badcfg-'));
+  const gonHome = path.join(home, '.agents', 'gon');
+  fs.mkdirSync(path.join(gonHome, 'hooks'), { recursive: true });
+  fs.writeFileSync(path.join(gonHome, 'hooks', 'plan-gate.mjs'), '// old');
+  fs.writeFileSync(path.join(gonHome, 'config.json'), '{ not json');
+  const env = { ...process.env, HOME: home };
+  delete env.GON_HOME;
+  delete env.CLAUDE_CONFIG_DIR;
+  const r = spawnSync('bash', ['install.sh'], { cwd: KIT, env, encoding: 'utf8' });
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /config\.json không phải JSON hợp lệ/);
+  assert.ok(fs.existsSync(path.join(gonHome, 'hooks', 'plan-gate.mjs')), 'old hooks left in place');
 });

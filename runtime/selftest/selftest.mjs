@@ -25,7 +25,8 @@ export async function selftest({ verbose = false } = {}) {
 
   // Mirror the installed kit into the throwaway HOME (so real metrics/state are never touched).
   fs.cpSync(RUNTIME, gh, { recursive: true });
-  fs.writeFileSync(path.join(gh, 'config.json'), JSON.stringify(cfg));
+  // Meter unthrottled here, so a short scripted session shows every line it would send.
+  fs.writeFileSync(path.join(gh, 'config.json'), JSON.stringify({ ...cfg, meter: { everyTokens: 0, everyMinutes: 0 } }));
   for (const [src, dst] of [
     [path.join(CLAUDE_DIR, 'agents', 'gon'), path.join(cd, 'agents', 'gon')],
     [path.join(os.homedir(), '.agents', 'AGENTS.md'), path.join(home, '.agents', 'AGENTS.md')],
@@ -35,7 +36,7 @@ export async function selftest({ verbose = false } = {}) {
   fs.mkdirSync(cd, { recursive: true });
   fs.writeFileSync(path.join(cd, 'CLAUDE.md'), '@~/.agents/AGENTS.md\n');
   fs.writeFileSync(path.join(cd, 'settings.json'), JSON.stringify({
-    hooks: hookGroups(gh, cfg),
+    hooks: hookGroups(gh),
     env: { CLAUDE_CODE_SUBAGENT_MODEL: 'sonnet', CLAUDE_CODE_SUBAGENT_EFFORT: 'high' },
   }));
   fs.mkdirSync(path.join(proj, '.agents'), { recursive: true });
@@ -77,56 +78,63 @@ export async function selftest({ verbose = false } = {}) {
   const size = (x) => JSON.stringify(x.body).length;
 
   try {
-    // 1. structured: profile, handoff note and standing preferences reach the model
-    const s1 = await session('structured', { main: [[{ type: 'text', text: 'ok' }]] });
+    // 1. native (plain `claude`): Claude Code's own prompt, plus memory and standing preferences; no method injected
+    const s1 = await session('native', { main: [[{ type: 'text', text: 'ok' }]] });
     const m1 = mains(s1.log)[0];
-    check('structured: profile được nạp (SessionStart)', m1 && has(m1, '[gon · structured mode]'));
+    check('native: system prompt của Claude Code giữ nguyên', m1 && !sysText(m1).includes('working with a person in their terminal') && sysText(m1).length > 3000, `${m1 ? sysText(m1).length : 0} ký tự`);
     check('progress.md được nạp đầu phiên', m1 && has(m1, 'selftest-progress-marker'));
     check('~/.agents/AGENTS.md được import qua CLAUDE.md', m1 && has(m1, 'Standing preferences'), fs.existsSync(path.join(home, '.agents', 'AGENTS.md')) ? '' : 'không có AGENTS.md');
+    check('native: không chèn quy trình (profile/plan-gate/nhắc dừng)', m1 && !has(m1, 'structured mode') && !has(m1, 'plan-gate') && !has(m1, '[gon] Context is'));
 
-    // 2. free: system prompt replaced, tools trimmed, no structured profile
+    // 2. free / bare: system prompt replaced, tools trimmed
     const s2 = await session('free', { main: [[{ type: 'text', text: 'ok' }]] });
     const m2 = mains(s2.log)[0];
     const allowed = new Set([...cfg.free.tools.split(','), 'DeferredToolPlaceholder']);
     const tools2 = (m2?.body.tools || []).map((t) => t.name);
     check('free: system prompt được thay', m2 && sysText(m2).includes('working with a person in their terminal'));
     check('free: bộ tool đúng free.tools', m2 && tools2.every((t) => allowed.has(t)), tools2.join(','));
-    check('free: không có profile structured', m2 && !has(m2, '[gon · structured mode]'));
     const s2b = await session('bare', { main: [[{ type: 'text', text: 'ok' }]] });
     const m2b = mains(s2b.log)[0];
     const bareAllowed = new Set([...(cfg.free.bareTools || 'Bash,Agent').split(','), 'DeferredToolPlaceholder']);
     const toolsB = (m2b?.body.tools || []).map((t) => t.name);
     check('bare: chỉ còn free.bareTools', m2b && toolsB.every((t) => bareAllowed.has(t)), toolsB.join(','));
-    if (m1 && m2 && m2b) check(`prefix call đầu: structured ${Math.round(size(m1) / 1000)}k ký tự · free ${Math.round(size(m2) / 1000)}k · bare ${Math.round(size(m2b) / 1000)}k`, size(m2b) <= size(m2) && size(m2) < size(m1));
+    if (m1 && m2 && m2b) check(`prefix call đầu: native ${Math.round(size(m1) / 1000)}k ký tự · free ${Math.round(size(m2) / 1000)}k · bare ${Math.round(size(m2b) / 1000)}k`, size(m2b) <= size(m2) && size(m2) < size(m1));
 
-    // 3. structured routing: built-in subagent gets sonnet/high, implementer is capped at sonnet
+    // 3. native subagents: built-in without model → sonnet/high (env); an explicit choice is kept (no cap);
+    //    meter after tool calls reaches the main model only and counts finished subagents by model.
     const agent = (id, input) => ({ type: 'tool_use', id, name: 'Agent', input: { description: id, run_in_background: false, ...input } });
-    const s3 = await session('structured', {
-      main: [[agent('t1', { prompt: `${SUB} t1`, subagent_type: 'general-purpose' })], [agent('t2', { prompt: `${SUB} t2`, subagent_type: 'implementer', model: 'opus' })], [{ type: 'text', text: 'done' }]],
-    });
+    const s3 = await session('native', {
+      main: [
+        [{ type: 'tool_use', id: 'b1', name: 'Bash', input: { command: 'echo selftest', description: 'echo' } }],
+        [agent('t1', { prompt: `${SUB} t1`, subagent_type: 'general-purpose' })],
+        [agent('t2', { prompt: `${SUB} t2`, subagent_type: 'implementer', model: 'opus' })],
+        [{ type: 'text', text: 'done' }],
+      ],
+      sub: [[{ type: 'tool_use', id: 'sb1', name: 'Bash', input: { command: 'echo sub', description: 'echo' } }], [{ type: 'text', text: 'sub done' }], [{ type: 'text', text: 'impl done' }]],
+    }, ['--allowedTools', 'Bash(echo *)', 'Agent']);
+    const main3 = mains(s3.log);
     const sub3 = subs(s3.log);
     const gp = sub3.find((x) => has(x, `${SUB} t1`));
     const impl = sub3.find((x) => has(x, `${SUB} t2`));
-    check('structured: general-purpose không ghi model → sonnet', gp && /sonnet/.test(gp.model), gp?.model);
-    check('structured: effort của subagent = high', gp && gp.body.output_config?.effort === 'high', JSON.stringify(gp?.body.output_config));
-    check('structured: implementer gọi opus → bị giới hạn sonnet', impl && /sonnet/.test(impl.model), impl?.model);
+    check('subagent built-in không ghi model → sonnet', gp && /sonnet/.test(gp.model), gp?.model);
+    check('subagent effort = high', gp && gp.body.output_config?.effort === 'high', JSON.stringify(gp?.body.output_config));
+    check('implementer gọi kèm opus → giữ opus (không cap)', impl && /opus/.test(impl.model), impl?.model);
+    check('native: [meter] tới model chính sau tool call', main3.slice(1).some((x) => has(x, '[meter] context')));
+    check('[meter] không lọt vào subagent', sub3.length > 0 && !sub3.some((x) => has(x, '[meter] context')), `${sub3.length} request subagent`);
+    check('[meter] đếm subagent đã xong theo model', main3.some((x) => has(x, 'subagents done 1 (sonnet 1)')));
 
-    // 4. free: meter after tool calls for the main model only; explicit opus kept
+    // 4. free gets the same meter
     const s4 = await session('free', {
-      main: [[{ type: 'tool_use', id: 'b1', name: 'Bash', input: { command: 'echo selftest', description: 'echo' } }], [agent('t3', { prompt: `${SUB} t3`, subagent_type: 'implementer', model: 'opus' })], [{ type: 'text', text: 'done' }]],
-      sub: [[{ type: 'tool_use', id: 'sb1', name: 'Bash', input: { command: 'echo sub', description: 'echo' } }], [{ type: 'text', text: 'sub done' }]],
-    }, ['--allowedTools', 'Bash(echo *)', 'Agent']);
-    const main4 = mains(s4.log);
-    const sub4 = subs(s4.log);
-    check('free: [meter] tới model chính sau tool call', main4.slice(1).some((x) => has(x, '[meter] context')));
-    check('free: [meter] không lọt vào subagent', sub4.length > 0 && !sub4.some((x) => has(x, '[meter] context')), `${sub4.length} request subagent`);
-    check('free: implementer gọi opus → giữ opus', sub4[0] && /opus/.test(sub4[0].model), sub4[0]?.model);
+      main: [[{ type: 'tool_use', id: 'b2', name: 'Bash', input: { command: 'echo selftest', description: 'echo' } }], [{ type: 'text', text: 'done' }]],
+    }, ['--allowedTools', 'Bash(echo *)']);
+    check('free: [meter] tới model chính sau tool call', mains(s4.log).slice(1).some((x) => has(x, '[meter] context')));
 
-    // 5. structured: soft-limit notice on a resumed session past softTokens
-    const first = await session('structured', { main: [[{ type: 'text', text: 'ok' }]], ctxBase: cfg.context.softTokens + 10_000 });
+    // 5. prompt-time meter on a resumed session: facts only, no stop order, however large the context
+    const first = await session('native', { main: [[{ type: 'text', text: 'ok' }]], ctxBase: 400_000 });
     const sid = first.out?.session_id;
-    const s5 = sid ? await session('structured', { main: [[{ type: 'text', text: 'ok' }]], ctxBase: 0, prompt: 'again' }, ['--resume', sid]) : { log: [] };
-    check(`structured: nhắc khi vượt ${Math.round(cfg.context.softTokens / 1000)}k (resume)`, mains(s5.log).some((x) => has(x, '[gon] Context is')));
+    const s5 = sid ? await session('native', { main: [[{ type: 'text', text: 'ok' }]], ctxBase: 0, prompt: 'again' }, ['--resume', sid]) : { log: [] };
+    const m5 = mains(s5.log);
+    check('meter lúc gửi prompt (resume): chỉ số liệu, không ra lệnh', m5.some((x) => has(x, '[meter] context 4')) && !m5.some((x) => has(x, '[gon] Context is')));
   } finally {
     mock.kill();
     if (!verbose) fs.rmSync(tmp, { recursive: true, force: true });

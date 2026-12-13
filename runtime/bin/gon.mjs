@@ -153,9 +153,7 @@ function cmdDoctor() {
   const ver = (v.stdout || '').match(/(\d+)\.(\d+)\.(\d+)/);
   if (!ver) say(null, 'Không chạy được `claude --version`');
   else {
-    const [maj, min, pat] = ver.slice(1).map(Number);
-    const atLeast = (a, b, c) => maj > a || (maj === a && (min > b || (min === b && pat >= c)));
-    say(atLeast(2, 1, 292), `Claude Code ${ver[0]}${atLeast(2, 1, 292) ? '' : ': cần >= 2.1.292 để hook đặt được effort cho subagent'}`);
+    say(true, `Claude Code ${ver[0]} (sau mỗi lần nâng cấp: gon selftest)`);
   }
 
   const state = readJson(path.join(GON_HOME, 'install-state.json'));
@@ -167,16 +165,16 @@ function cmdDoctor() {
   const settings = readJson(path.join(CLAUDE_DIR, 'settings.json')) || {};
   const ours = JSON.stringify(settings.hooks || {}).split(path.join(GON_HOME, 'hooks')).length - 1;
   const cfgNow = loadConfig();
-  const expected = cfgNow.bigFile.enabled ? 8 : 7;
-  say(ours >= expected, `${ours}/${expected} hook của gon trong settings.json${cfgNow.bigFile.enabled ? '' : ' (chặn file lớn đang tắt)'}`);
-  say(true, `Mode mặc định của \`gon run\`: ${cfgNow.defaultMode} · ngưỡng context ${k(cfgNow.context.softTokens)}/${k(cfgNow.context.hardTokens)} · free tools: ${cfgNow.free.tools}`);
+  const expected = JSON.parse(read(path.join(HERE, '..', 'hooks.json'))).length;
+  say(ours === expected, `${ours}/${expected} hook của gon trong settings.json`);
+  say(true, `Mode mặc định của \`gon run\`: ${cfgNow.defaultMode} · free tools: ${cfgNow.free.tools}`);
   const sl = settings.statusLine?.command || '';
-  say(sl.includes(GON_HOME) ? true : null, sl.includes(GON_HOME) ? 'Statusline của gon' : 'Statusline khác: hook nhắc context sẽ đọc transcript thay thế');
+  say(sl.includes(GON_HOME) ? true : null, sl.includes(GON_HOME) ? 'Statusline của gon' : 'Statusline khác: meter đọc context từ transcript (không biết kích thước cửa sổ)');
   say(!!settings.env?.CLAUDE_CODE_SUBAGENT_MODEL, `CLAUDE_CODE_SUBAGENT_MODEL=${settings.env?.CLAUDE_CODE_SUBAGENT_MODEL || '(chưa đặt)'}`);
 
   for (const a of ['implementer', 'reviewer', 'data-prober'])
     say(exists(path.join(CLAUDE_DIR, 'agents', 'gon', `${a}.md`)), `agent ${a}`);
-  for (const s of ['big-data', 'slice', 'run-plan', 'wrap'])
+  for (const s of ['big-data', 'slice', 'wrap'])
     say(exists(path.join(CLAUDE_DIR, 'skills', s, 'SKILL.md')), `skill /${s}`);
   say(!!which('duckdb') || null, which('duckdb') ? 'duckdb CLI' : 'Chưa có duckdb CLI (khuyến nghị cho data-prober)');
   say(!!which('python3') || null, which('python3') ? 'python3' : 'Chưa có python3 (cần cho xlsx_inventory.py)');
@@ -265,7 +263,6 @@ function readJson(p) {
 async function cmdReport(args) {
   const days = Number(args[args.indexOf('--days') + 1]) || 14;
   const asJson = args.includes('--json');
-  const cfg = loadConfig();
   const state = readJson(path.join(GON_HOME, 'install-state.json'));
   const installed = state?.installedAt ? Date.parse(state.installedAt) : null;
   const now = Date.now();
@@ -277,27 +274,28 @@ async function cmdReport(args) {
   for (const m of metrics) {
     if (m.event !== 'session_start' || !m.session) continue;
     if (m.bench) benchSessions.add(m.session);
+    // Before 0.3 a plain session was "structured"; it shows as its own column, next to native/free/bare.
     if (!sessionMode.has(m.session)) sessionMode.set(m.session, m.mode || 'structured');
   }
+  const seen = new Set(metrics.filter((m) => m.event === 'session_start' && !m.bench).map((m) => m.mode || 'structured'));
   const windows = installed
     ? [
         { label: 'Trước khi cài', from: installed - span, to: installed },
-        { label: 'Sau · structured', from: installed, to: Infinity, mode: 'structured' },
-        { label: 'Sau · free', from: installed, to: Infinity, mode: 'free' },
+        ...['structured', 'native', 'free', 'bare'].filter((m) => seen.has(m)).map((m) => ({ label: `Sau · ${m}`, from: installed, to: Infinity, mode: m })),
       ]
     : [{ label: `${days} ngày qua`, from: now - span, to: now }];
 
   const files = listFiles(path.join(CLAUDE_DIR, 'projects'), (f) => f.endsWith('.jsonl'), 4).map((f) => {
     const sub = path.basename(f).startsWith('agent-') || path.basename(path.dirname(f)) === 'subagents';
     const session = sub ? path.basename(path.dirname(path.dirname(f))) : path.basename(f, '.jsonl');
-    return { f, sub, session, mtime: fs.statSync(f).mtimeMs, mode: sessionMode.get(session) || 'structured' };
+    return { f, sub, session, mtime: fs.statSync(f).mtimeMs, mode: sessionMode.get(session) || 'native' };
   });
   const results = [];
   for (const w of windows) {
     const inWin = files.filter((x) => x.mtime >= w.from && x.mtime < w.to && !benchSessions.has(x.session) && (!w.mode || x.mode === w.mode));
-    if (w.mode === 'free' && !inWin.length) continue;
+    if (w.mode && !inWin.length) continue;
     process.stderr.write(`${w.label}: đọc ${inWin.length} transcript…\n`);
-    const r = { label: w.label, sessions: 0, peaks: [], prefixes: [], prompts: [], costs: [], added: 0, removed: 0, main: {}, sub: {} };
+    const r = { label: w.label, sessions: 0, peaks: [], prefixes: [], prompts: [], costs: [], costByModel: {}, added: 0, removed: 0, main: {}, sub: {} };
     for (const x of inWin) {
       let s;
       try {
@@ -317,33 +315,19 @@ async function cmdReport(args) {
       if (s.firstCtx) r.prefixes.push(s.firstCtx);
       r.prompts.push(s.prompts);
       if (s.cost?.usd != null) r.costs.push(s.cost.usd);
+      for (const [m, c] of Object.entries(s.cost?.byModel || {})) r.costByModel[m] = (r.costByModel[m] || 0) + c;
       r.added += s.cost?.linesAdded || 0;
       r.removed += s.cost?.linesRemoved || 0;
       addUsage(r.main, s.main);
     }
-    const ms = metrics.filter(
-      (m) => Date.parse(m.ts) >= w.from && Date.parse(m.ts) < w.to && !benchSessions.has(m.session) &&
-        (!w.mode || (m.mode || sessionMode.get(m.session) || 'structured') === w.mode),
-    );
-    r.hooks = {
-      dispatch: ms.filter((m) => m.event === 'dispatch').length,
-      changed: ms.filter((m) => m.event === 'dispatch' && m.changed).length,
-      finalModels: countBy(ms.filter((m) => m.event === 'dispatch'), (m) => m.final?.model || 'mặc định của agent'),
-      nudgeSoft: ms.filter((m) => m.event === 'nudge' && m.level === 'soft').length,
-      nudgeHard: ms.filter((m) => m.event === 'nudge' && m.level === 'hard').length,
-      planGate: ms.filter((m) => m.event === 'plan-gate').length,
-      guard: ms.filter((m) => m.event === 'guard').length,
-    };
     results.push(r);
   }
   if (asJson) return console.log(JSON.stringify(results, null, 1));
 
-  const soft = cfg.context.softTokens;
   const rows = [
     ['Số phiên', (r) => r.sessions],
     ['Context đỉnh: trung vị', (r) => k(pct(r.peaks, 50))],
     ['Context đỉnh: p90', (r) => k(pct(r.peaks, 90))],
-    [`% phiên vượt ${k(soft)}`, (r) => (r.sessions ? Math.round((100 * r.peaks.filter((p) => p >= soft).length) / r.sessions) + '%' : '-')],
     ['Call đầu tiên (prefix): trung vị', (r) => k(pct(r.prefixes, 50))],
     ['Prompt/phiên: trung vị', (r) => pct(r.prompts, 50)],
     ['Main: lượt gọi theo model', (r) => fmtModels(r.main, 'calls')],
@@ -354,25 +338,18 @@ async function cmdReport(args) {
   ];
   rows.push(['Chi phí (Claude Code ghi): tổng', (r) => (r.costs.length ? usd(r.costs.reduce((a, b) => a + b, 0)) : '-')]);
   rows.push(['Chi phí/phiên: trung vị', (r) => (r.costs.length ? usd(pct(r.costs, 50)) : '-')]);
+  // Where the money went: main model vs subagents, by model (cost-state includes subagents).
+  rows.push(['Chi phí theo model', (r) => Object.entries(r.costByModel).sort((a, b) => b[1] - a[1]).map(([m, c]) => `${m} ${usd(c)}`).join(' · ') || '-']);
   rows.push(['Dòng +/− qua Edit/Write', (r) => (r.sessions ? `+${r.added}/−${r.removed}` : '-')]);
-  if (cfg.prices) rows.push(['Ước tính USD (giá trong config)', (r) => '$' + (cost(r.main, cfg.prices) + cost(r.sub, cfg.prices)).toFixed(2)]);
   const w0 = 35;
   const colW = 30;
   console.log('\n' + ''.padEnd(w0) + results.map((r) => r.label.padEnd(colW)).join(''));
   for (const [label, f] of rows) console.log(label.padEnd(w0) + results.map((r) => String(r.sessions ? f(r) : '-').padEnd(colW)).join(''));
 
-  for (const r of results.slice(installed ? 1 : 0)) {
-    const h = r.hooks;
-    if (!installed || h.dispatch + h.nudgeSoft + h.guard + h.planGate === 0) continue;
-    console.log(`\nHook (${r.label}):
-  Subagent được gọi: ${h.dispatch}, hook sửa model/effort: ${h.changed}; model cuối: ${Object.entries(h.finalModels).map(([m, n]) => `${m} ${n}`).join(', ')}
-  Nhắc context: soft ${h.nudgeSoft}, hard ${h.nudgeHard} · plan-gate: ${h.planGate} · chặn đọc file lớn: ${h.guard}`);
-  }
   console.log('\nGhi chú: "Trước" lấy theo thời điểm sửa transcript; phiên bench không tính. Số phiên ít thì đừng vội kết luận; so sánh có kiểm soát: gon bench.');
 }
 
 const usd = (n) => (n == null ? '?' : '$' + (n < 1 ? n.toFixed(3) : n.toFixed(2)));
-const countBy = (xs, f) => xs.reduce((o, x) => ((o[f(x)] = (o[f(x)] || 0) + 1), o), {});
 function pct(xs, p) {
   if (!xs.length) return 0;
   const s = [...xs].sort((a, b) => a - b);
@@ -383,24 +360,15 @@ function share(u, fam) {
   const all = Object.values(u).reduce((n, t) => n + t.calls, 0);
   return all ? Math.round((100 * (u[fam]?.calls || 0)) / all) + '%' : '-';
 }
-function cost(u, prices) {
-  let usd = 0;
-  for (const [m, t] of Object.entries(u)) {
-    const p = prices[m];
-    if (!p) continue;
-    usd += (t.input * (p.input || 0) + t.cacheRead * (p.cacheRead || 0) + t.cacheWrite * (p.cacheWrite || 0) + t.output * (p.output || 0)) / 1e6;
-  }
-  return usd;
-}
-
 // ───────────────────────────── run / mode ─────────────────────────────
-// free: Claude Code's system prompt is replaced by a ~200-word runtime description and the tool set is trimmed.
-// structured: plain Claude Code plus gon's working-method profile (injected by the SessionStart hook).
+// native: Claude Code as shipped (the harness the model is trained with) plus gon's facts, memory and meter.
+// free: experiment. Claude Code's system prompt is replaced by a ~200-word runtime description, tools trimmed.
 // bare: free with the smallest tool set (free.bareTools, default Bash,Agent), closest to FreeHand's single shell.
-// Lets a bench separate the effect of the short prompt from the effect of fewer tools.
+// free/bare exist so `gon bench` can test whether the stock prompt and tool set help on your tasks.
+const MODES = ['native', 'free', 'bare'];
 function launchSpec(m, extraArgs, cwd, cfg) {
-  const env = { ...process.env, GON_MODE: m === 'bare' ? 'free' : m };
-  if (m !== 'free' && m !== 'bare') return { claudeArgs: extraArgs, env };
+  const env = { ...process.env, GON_MODE: m };
+  if (m === 'native') return { claudeArgs: extraArgs, env };
   const tools = m === 'bare' ? cfg.free.bareTools || 'Bash,Agent' : cfg.free.tools;
   // --system-prompt replaces the whole default prompt, including its cwd/env/git sections, so we fill those in.
   const prompt = read(path.join(HERE, '..', 'profiles', 'free-system.md'))
@@ -408,8 +376,7 @@ function launchSpec(m, extraArgs, cwd, cfg) {
     .replace('{{platform}}', `${os.platform()} ${os.release()}`)
     .replace('{{date}}', new Date().toISOString().slice(0, 10))
     .replace('{{tools}}', tools.split(',').join(', '))
-    .replace('{{toolNotes}}', toolNotes(tools.split(',')))
-    .replace('{{budget}}', k(cfg.context.hardTokens));
+    .replace('{{toolNotes}}', toolNotes(tools.split(',')));
   // User args first, our flags last: `--tools <tools...>` is variadic and would swallow a positional prompt after it.
   return { claudeArgs: [...extraArgs, '--system-prompt', prompt, '--tools', tools], env };
 }
@@ -429,7 +396,7 @@ const claudeBin = () => process.env.GON_CLAUDE_BIN || 'claude';
 function cmdRun(args) {
   const cfg = loadConfig();
   const rest = [...args];
-  const m = ['free', 'structured', 'bare'].includes(rest[0]) ? rest.shift() : cfg.defaultMode || 'structured';
+  const m = MODES.includes(rest[0]) ? rest.shift() : MODES.includes(cfg.defaultMode) ? cfg.defaultMode : 'native';
   if (rest[0] === '--') rest.shift();
   const { claudeArgs, env } = launchSpec(m, rest, process.cwd(), cfg);
   const child = spawn(claudeBin(), claudeArgs, { stdio: 'inherit', env });
@@ -445,7 +412,7 @@ function cmdRun(args) {
 function cmdMode(args) {
   const file = path.join(GON_HOME, 'config.json');
   const user = readJson(file) || {};
-  if (args[0] === 'free' || args[0] === 'structured') {
+  if (MODES.includes(args[0])) {
     user.defaultMode = args[0];
     fs.mkdirSync(GON_HOME, { recursive: true });
     fs.writeFileSync(file, JSON.stringify(user, null, 2) + '\n');
@@ -453,10 +420,11 @@ function cmdMode(args) {
   const m = loadConfig().defaultMode;
   console.log(`Mode mặc định của \`gon run\`: ${m}
   gon run                 → ${m}
-  gon run free [args]     → system prompt ~240 từ, tool gọn, meter; không plan-gate/nhắc/chặn
-  gon run structured      → Claude Code đầy đủ + profile structured (plan-gate, nhắc ${k(loadConfig().context.softTokens)}/${k(loadConfig().context.hardTokens)}, chặn file lớn)
-  claude (gõ thẳng)       → structured
-Đổi mặc định: gon mode free | gon mode structured`);
+  gon run native [args]   → Claude Code nguyên bản + sở thích của bạn, progress.md, meter
+  gon run free            → thí nghiệm: system prompt ~200 từ thay prompt của Claude Code, tool gọn
+  gon run bare            → như free nhưng chỉ Bash,Agent
+  claude (gõ thẳng)       → native
+Đổi mặc định: gon mode native | free | bare`);
 }
 
 // ───────────────────────────── bench ─────────────────────────────
@@ -482,7 +450,7 @@ async function cmdBench(args) {
   const taskArg = o._.join(' ');
   if (!taskArg) {
     console.log(`gon bench <task.md | "mô tả việc"> [tuỳ chọn]
-  --modes structured,free   các mode so sánh (mặc định cả hai; thêm bare = free chỉ với Bash,Agent)
+  --modes native,free       các mode so sánh (mặc định native,free; thêm bare = free chỉ với Bash,Agent)
   --runs 3                  số lần mỗi mode (xen kẽ thứ tự; mặc định 1)
   --model opus --effort xhigh   giống nhau cho mọi mode
   --allow "Bash(cargo *),Bash(pnpm *)"   lệnh được chạy không cần hỏi (-p không hỏi được)
@@ -495,6 +463,9 @@ async function cmdBench(args) {
     return;
   }
   const task = exists(taskArg) ? read(taskArg) : taskArg;
+  const modes = (o.modes || 'native,free').split(',').map((s) => s.trim()).filter(Boolean);
+  const unknown = modes.filter((m) => !MODES.includes(m));
+  if (unknown.length) throw new Error(`mode không có: ${unknown.join(', ')} (có: ${MODES.join(', ')})`);
   const top = git(process.cwd(), 'rev-parse', '--show-toplevel');
   if (top.status !== 0) throw new Error('gon bench cần chạy trong một git repo');
   const root = top.stdout.trim();
@@ -502,7 +473,6 @@ async function cmdBench(args) {
   if (git(root, 'status', '--porcelain').stdout.trim())
     console.error('! Có thay đổi chưa commit: worktree chỉ lấy HEAD, các thay đổi đó không có trong bench.');
   const cfg = loadConfig();
-  const modes = (o.modes || 'structured,free').split(',').map((s) => s.trim()).filter(Boolean);
   const runs = Math.max(1, Number(o.runs) || 1);
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
   const outDir = path.join(os.tmpdir(), `gon-bench-${stamp}`);
@@ -644,10 +614,10 @@ const commands = { init: cmdInit, doctor: cmdDoctor, report: cmdReport, config: 
 if (!commands[cmd]) {
   console.log(`gon: công cụ đi kèm gon-kit
 
-  gon run [free|structured|bare] [args]     mở Claude Code theo mode (mặc định: gon mode)
-  gon mode [free|structured]                xem / đổi mode mặc định của gon run
+  gon run [native|free|bare] [args]         mở Claude Code theo mode (mặc định: gon mode)
+  gon mode [native|free|bare]               xem / đổi mode mặc định của gon run
   gon bench <task> [--runs 3 ...]           A/B: chạy cùng một việc ở mỗi mode trên worktree riêng
-  gon selftest [--verbose]                  chạy Claude Code thật với API giả: kiểm tra hook/meter/routing, không tốn quota
+  gon selftest [--verbose]                  chạy Claude Code thật với API giả: kiểm tra hook/meter/prompt, không tốn quota
   gon init [--force]                        tạo AGENTS.md, scripts/verify, .agents/ cho repo hiện tại
   gon doctor                                kiểm tra cài đặt + ước lượng token luôn nạp mỗi phiên
   gon report [--days 14]                    phiên trước/sau khi cài, tách theo mode

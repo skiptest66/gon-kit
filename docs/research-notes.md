@@ -21,7 +21,7 @@ Claude Code lồng bên trong sandbox không đăng nhập được, nên không
 - `gon bench` chạy đủ vòng với binary thật: worktree, `--allowedTools`, tìm transcript, verify, diff, dọn dẹp.
 
 ### Phát hiện dẫn tới thay đổi ở 0.3
-1. **Claude Code tự bảo vệ context trước file lớn.** `Read` từ chối file > 256 KB ("exceeds maximum allowed size") và file nhị phân ("cannot read binary files… Use a skill for this file type"). `cat` một file 6 MB qua Bash trả về `<persisted-output>`: output được lưu ra file, model chỉ nhận ~2,2 KB xem trước. Vì vậy hook chặn file lớn của gon gần như thừa, và nó chạy thêm một tiến trình node cho mỗi lần Read/Bash. → Tắt mặc định (`bigFile.enabled`).
+1. **Claude Code tự bảo vệ context trước file lớn.** `Read` từ chối file > 256 KB ("exceeds maximum allowed size") và file nhị phân ("cannot read binary files… Use a skill for this file type"). `cat` một file 6 MB qua Bash trả về `<persisted-output>`: output được lưu ra file, model chỉ nhận ~2,2 KB xem trước. Vì vậy hook chặn file lớn của gon gần như thừa, và nó chạy thêm một tiến trình node cho mỗi lần Read/Bash. → Bản nháp tắt mặc định; bản 0.3 cuối cùng bỏ hẳn hook này (xem "Thiết kế lại 0.3" bên dưới).
 2. **Transcript có entry `cost-state`** với `totalCostUSD` (gồm cả subagent), `modelUsage[model].costUSD`, `totalLinesAdded/Removed` (qua Edit/Write). → `gon report` hiển thị chi phí thật mà không cần bảng giá. `gon bench` lấy chi phí theo model từ `modelUsage` trong kết quả `-p`.
 3. **`claude -p` chờ stdin 3 giây** nếu stdin không đóng. → bench đóng stdin, mỗi lần chạy đỡ 3 giây.
 4. **`--permission-mode bypassPermissions` bị từ chối khi chạy dưới root**, đúng như tài liệu Claude Code. → `gon bench --yolo` báo lỗi sớm, kèm hướng dẫn.
@@ -37,3 +37,26 @@ Claude Code lồng bên trong sandbox không đăng nhập được, nên không
 2. Ba việc tiêu biểu × `--runs 3` × hai mode, cùng `--model opus --effort xhigh`. So verify pass → $ → phút → +/- dòng.
 3. `--modes structured,free,bare` để tách tác động của *prompt* khỏi tác động của *tool* (bare = prompt của free + chỉ `Bash,Agent`). FreeHand không tách riêng hai yếu tố này trong ablation.
 4. Một tuần dùng thật rồi xem `gon report`: chi phí/phiên và % phiên vượt 300k của mỗi mode.
+
+---
+
+# Thiết kế lại 0.3 (13/12/2026)
+
+## Nguyên tắc
+Cho model thứ nó không tự có (sở thích của người dùng, thông tin về runtime, số liệu, bộ nhớ giữa các phiên, công cụ tuỳ chọn, cách đo), không bảo nó cách làm việc. Phép thử cho mỗi thành phần: *khi model mạnh hơn, thứ này hữu ích hơn hay trở thành trần nhà?* Thông tin thì hữu ích hơn. Còn luật quy trình, cap model hay lệnh dừng thì thành trần nhà.
+
+## Quyết định
+- **`native` thay `structured` làm mặc định.** System prompt của Claude Code được viết cùng thế hệ model đang chạy. Thay nó (free) là một giả thuyết cần `gon bench` chứng minh, không phải mặc định. Prefix của native lớn hơn (≈54k so với 33k ký tự), nhưng phần này được cache, nên chi phí mỗi lượt chỉ còn khoảng một phần mười. Chênh lệch thật nằm ở chất lượng, và chỉ bench mới đo được.
+- **Bỏ `route-subagent`.** `CLAUDE_CODE_SUBAGENT_MODEL=sonnet` + `CLAUDE_CODE_SUBAGENT_EFFORT=high` đã làm phần mặc định (selftest xác nhận: built-in → sonnet/high). Cap implementer và việc ép effort bị bỏ. Thay vào đó, AGENTS.md nói cho model biết subagent chạy model nào: trước đây model không thấy được điều này nên đánh giá sai giá trị của việc giao việc.
+- **Bỏ plan-gate, nhắc dừng, chặn file lớn.** Plan-gate là model tự soát lại plan trong cùng context, và không chạy được ở `-p` nên không đo được. Nhắc dừng ở ngưỡng cố định giới hạn phiên dài mà không biết phiên đó có đáng không. Còn file lớn thì Claude Code đã tự chặn (xem phần trên).
+- **Meter ở mọi mode**, kể cả lúc gửi prompt, chỉ chứa số liệu. Meter đếm subagent *đã xong* theo model thật (đọc ở SubagentStop) thay vì model được yêu cầu.
+- **`reviewer` review được plan** (ý từ elephant-goldfish-model: review trong cùng context không phải là mắt mới). Đây là lựa chọn, không bắt buộc.
+- **`/slice` gọn lại, bỏ `/run-plan`.** Chỉ giữ thứ giúp việc nối được qua các phiên.
+
+## Kiểm chứng (Claude Code 2.1.346, máy thật, API giả)
+`gon selftest` qua 16/16: native giữ prompt gốc, progress.md và AGENTS.md được nạp, không có quy trình nào bị chèn; free/bare thay prompt và tool; prefix native 54k · free 33k · bare 19k ký tự; built-in → sonnet/high; implementer + opus → giữ opus; meter tới model chính, không lọt vào subagent, đếm đúng `subagents done 1 (sonnet 1)`; meter lúc gửi prompt trên phiên resume ở ~400k chỉ báo số liệu.
+
+## Câu hỏi còn mở (cần model thật)
+1. `native` so với `free` so với `bare` trên 3–5 việc thật: verify pass, $, phút.
+2. Meter có làm model đổi hành vi không (giao việc nhiều hơn, cắt output)? So sánh được bằng cách tắt meter: xoá hai hook meter trong settings.json rồi bench lại.
+3. Với chi phí theo model từ `gon report` sau 1–2 tuần: mặc định Sonnet cho subagent có thật sự tiết kiệm mà không phải làm lại việc không?
