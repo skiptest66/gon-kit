@@ -1,0 +1,7 @@
+[
+  { "event": "SessionStart", "file": "session-start.mjs", "timeout": 5 },
+  { "event": "UserPromptSubmit", "file": "meter.mjs", "timeout": 5 },
+  { "event": "PostToolUse", "file": "meter.mjs", "timeout": 5 },
+  { "event": "SubagentStop", "file": "subagent-stop.mjs", "timeout": 10 },
+  { "event": "SessionEnd", "file": "session-end.mjs", "timeout": 10 }
+]

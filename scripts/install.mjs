@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { hookGroups, t } from '../runtime/lib.mjs';
 
 const KIT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const HOME = os.homedir();
@@ -76,7 +77,7 @@ const state = {
 
 // 0. Node version (hooks run on node).
 if (Number(process.versions.node.split('.')[0]) < 18) {
-  console.error('gon-kit cần Node.js >= 18 (hooks chạy bằng node).');
+  console.error(t('gon-kit needs Node.js >= 18 (hooks run on node).'));
   process.exit(1);
 }
 
@@ -87,28 +88,58 @@ if (exists(settingsPath)) {
   try {
     settings = JSON.parse(read(settingsPath));
   } catch (e) {
-    console.error(`${settingsPath} không phải JSON hợp lệ (${e.message}). Sửa file đó rồi chạy lại.`);
+    console.error(t('{file} is not valid JSON ({error}). Fix that file and run again.', { file: settingsPath, error: e.message }));
     process.exit(1);
   }
 }
 
-// 2. Runtime → ~/.agents/gon (hooks, statusline, CLI, templates). Keep the user's config.json.
+// Same for our own config: parse it before anything is deleted, so a bad file can't leave settings.json
+// pointing at hooks that are gone.
+const userCfgPath = path.join(GON_HOME, 'config.json');
+let userCfg = null;
+if (exists(userCfgPath)) {
+  try {
+    userCfg = JSON.parse(read(userCfgPath));
+  } catch (e) {
+    console.error(t('{file} is not valid JSON ({error}). Fix or delete that file and run again.', { file: userCfgPath, error: e.message }));
+    process.exit(1);
+  }
+}
+
+// 2. Runtime → ~/.agents/gon (hooks, statusline, CLI, templates). Keep the user's config.json, metrics, state.
+// Code directories are replaced whole, so hooks a newer version dropped don't linger.
+if (!DRY) for (const d of ['hooks', 'profiles', 'selftest', 'bin', 'templates', 'locales']) fs.rmSync(path.join(GON_HOME, d), { recursive: true, force: true });
 copyDir(path.join(KIT, 'runtime'), GON_HOME);
 if (!DRY) fs.copyFileSync(path.join(KIT, 'VERSION'), path.join(GON_HOME, 'VERSION'));
-const userCfgPath = path.join(GON_HOME, 'config.json');
-if (!exists(userCfgPath)) {
+if (!userCfg) {
   write(userCfgPath, read(path.join(KIT, 'runtime', 'config.default.json')));
-  did(`Tạo ${userCfgPath} (chỉnh ngưỡng, routing, mode ở đây)`);
+  did(t('Created {file} (default mode, meter and the free tool set live here)', { file: userCfgPath }));
 } else {
-  // v0.1 → v0.2: context limits 100k/150k → 300k/350k, only where the user kept the old defaults.
-  const userCfg = JSON.parse(read(userCfgPath));
-  const ctx = userCfg.context || {};
   const changes = [];
-  if (ctx.softTokens === 100000 || ctx.hardTokens === 150000) {
-    if (ctx.softTokens === 100000) ctx.softTokens = 300000;
-    if (ctx.hardTokens === 150000) ctx.hardTokens = 350000;
-    userCfg.context = ctx;
-    changes.push(`ngưỡng context ${ctx.softTokens / 1000}k/${ctx.hardTokens / 1000}k`);
+  // → v0.3: subagent routing caps, plan-gate and the big-file guard are gone.
+  const dropped = ['routing', 'bigFile', 'planGate', 'prices'].filter((key) => key in userCfg);
+  for (const key of dropped) delete userCfg[key];
+  if (dropped.length) changes.push(t('removed unused keys: {keys}', { keys: dropped.join(', ') }));
+  // Session limits: an old default (0.1: 100k/150k, 0.2: 300k/350k) gives way to the new one; your own value stays.
+  const ctx = userCfg.context || {};
+  const oldDefault = { softTokens: [100000, 300000], hardTokens: [150000, 350000] };
+  for (const [key, olds] of Object.entries(oldDefault)) {
+    if (olds.includes(ctx[key])) {
+      changes.push(t('context.{key} {value}k (old default) → new default', { key, value: ctx[key] / 1000 }));
+      delete ctx[key];
+    }
+  }
+  // A kept value must still leave the limit below the max; otherwise both fall back to the defaults.
+  const defaults = JSON.parse(read(path.join(KIT, 'runtime', 'config.default.json'))).context;
+  if ((ctx.softTokens ?? defaults.softTokens) >= (ctx.hardTokens ?? defaults.hardTokens)) {
+    changes.push(t('context: limit ≥ max after the upgrade → using the defaults {soft}k/{hard}k', { soft: defaults.softTokens / 1000, hard: defaults.hardTokens / 1000 }));
+    delete ctx.softTokens;
+    delete ctx.hardTokens;
+  }
+  if (userCfg.context && !Object.keys(ctx).length) delete userCfg.context;
+  if (userCfg.defaultMode === 'structured') {
+    userCfg.defaultMode = 'native';
+    changes.push('defaultMode structured → native');
   }
   // v0.2.0/0.2.1 → v0.2.2: same tool pool for subagents in both modes. Only if the user kept the old default.
   if (userCfg.free?.tools === 'Bash,Read,Edit,Write,Agent,Skill,ExitPlanMode') {
@@ -118,12 +149,12 @@ if (!exists(userCfgPath)) {
   if (changes.length) {
     backup(userCfgPath);
     write(userCfgPath, JSON.stringify(userCfg, null, 2) + '\n');
-    did(`Cập nhật config.json: ${changes.join('; ')}`);
+    did(t('Updated config.json: {changes}', { changes: changes.join('; ') }));
   }
 }
 did(`Runtime → ${GON_HOME}`);
 
-// 3. Global rules → ~/.agents/AGENTS.md, imported from ~/.claude/CLAUDE.md.
+// 3. Standing preferences → ~/.agents/AGENTS.md, imported from ~/.claude/CLAUDE.md.
 const agentsMd = path.join(AGENTS_DIR, 'AGENTS.md');
 const kitAgentsMd = read(path.join(KIT, 'global', 'AGENTS.md'));
 const newCopy = agentsMd.replace(/\.md$/, '.gon-new.md');
@@ -131,29 +162,29 @@ if (!exists(agentsMd)) {
   write(agentsMd, kitAgentsMd);
   state.agentsMd = 'created';
   state.agentsMdHash = sha(kitAgentsMd);
-  did(`Tạo ${agentsMd}`);
+  did(t('Created {file}', { file: agentsMd }));
 } else if (read(agentsMd) !== kitAgentsMd) {
   const untouched = state.agentsMdHash && sha(read(agentsMd)) === state.agentsMdHash;
   if (untouched || FORCE) {
     backup(agentsMd);
     write(agentsMd, kitAgentsMd);
     state.agentsMdHash = sha(kitAgentsMd);
-    did(`Cập nhật ${agentsMd}${FORCE && !untouched ? ' (--force, đã backup)' : ''}`);
+    did(FORCE && !untouched ? t('Updated {file} (--force, backed up)', { file: agentsMd }) : t('Updated {file}', { file: agentsMd }));
   } else {
     write(newCopy, kitAgentsMd);
-    warn.push(`${agentsMd} là bản của bạn (hoặc bạn đã sửa): giữ nguyên. Bản của kit để so sánh: ${newCopy}`);
+    warn.push(t('{file} is your own (or you edited it): left as is. The kit version, for comparison: {copy}', { file: agentsMd, copy: newCopy }));
   }
 }
 const claudeMd = path.join(CLAUDE_DIR, 'CLAUDE.md');
 if (!exists(claudeMd)) {
   write(claudeMd, `${IMPORT_LINE}\n`);
   state.claudeMd = 'created';
-  did(`Tạo ${claudeMd} → import ${IMPORT_LINE}`);
+  did(t('Created {file} → imports {line}', { file: claudeMd, line: IMPORT_LINE }));
 } else if (!read(claudeMd).split('\n').some((l) => l.trim() === IMPORT_LINE)) {
   backup(claudeMd);
   if (!DRY) fs.appendFileSync(claudeMd, `\n${IMPORT_LINE}\n`);
   state.claudeMd = 'appended';
-  did(`Thêm dòng ${IMPORT_LINE} vào cuối ${claudeMd} (đã backup)`);
+  did(t('Added the line {line} to the end of {file} (backed up)', { line: IMPORT_LINE, file: claudeMd }));
 }
 
 // 4. Agents, skills, rules. Never overwrite something that isn't ours.
@@ -162,7 +193,7 @@ for (const f of fs.readdirSync(path.join(KIT, 'claude', 'agents'))) {
   const name = f.replace(/\.md$/, '');
   const clash = findAgentNamed(name, agentDir);
   if (clash && !FORCE) {
-    warn.push(`Đã có agent tên "${name}" ở ${clash}: bỏ qua agent này của kit (dùng --force để cài đè thứ tự ưu tiên)`);
+    warn.push(t('An agent named "{name}" already exists at {file}: skipping the kit agent (use --force to install it anyway)', { name, file: clash }));
     continue;
   }
   write(path.join(agentDir, f), read(path.join(KIT, 'claude', 'agents', f)));
@@ -170,10 +201,18 @@ for (const f of fs.readdirSync(path.join(KIT, 'claude', 'agents'))) {
 }
 did(`Agents → ${agentDir}`);
 
-for (const s of fs.readdirSync(path.join(KIT, 'claude', 'skills'))) {
+const kitSkills = fs.readdirSync(path.join(KIT, 'claude', 'skills'));
+// Skills an older version installed and this one no longer ships (e.g. /run-plan before 0.3).
+for (const d of prev?.dirs || []) {
+  if (path.dirname(d) === path.join(CLAUDE_DIR, 'skills') && !kitSkills.includes(path.basename(d)) && exists(path.join(d, MARK))) {
+    if (!DRY) fs.rmSync(d, { recursive: true });
+    did(t('Removed old skill {dir}', { dir: d }));
+  }
+}
+for (const s of kitSkills) {
   const dst = path.join(CLAUDE_DIR, 'skills', s);
   if (exists(dst) && !exists(path.join(dst, MARK)) && !FORCE) {
-    warn.push(`Đã có skill ${dst} không phải của gon-kit: bỏ qua`);
+    warn.push(t('Skill {dir} already exists and is not from gon-kit: skipped', { dir: dst }));
     continue;
   }
   if (!DRY && exists(dst)) fs.rmSync(dst, { recursive: true });
@@ -185,18 +224,18 @@ for (const s of fs.readdirSync(path.join(KIT, 'claude', 'skills'))) {
   }
   state.dirs.push(dst);
 }
-did(`Skills → ${path.join(CLAUDE_DIR, 'skills')} (/slice, /run-plan, /wrap, big-data)`);
+did(`Skills → ${path.join(CLAUDE_DIR, 'skills')} (/slice, /wrap, big-data)`);
 
 for (const f of fs.readdirSync(path.join(KIT, 'claude', 'rules'))) {
   const dst = path.join(CLAUDE_DIR, 'rules', f);
   write(dst, read(path.join(KIT, 'claude', 'rules', f)));
   state.files.push(dst);
 }
-did(`Rules theo đuôi file → ${path.join(CLAUDE_DIR, 'rules')} (chỉ nạp khi đụng file .rs/.ts/.tsx/.sql)`);
+did(t('Per-extension rules → {dir} (loaded only when touching .rs/.ts/.tsx/.sql files)', { dir: path.join(CLAUDE_DIR, 'rules') }));
 
 // 5. settings.json: hooks, env, statusline, ask-before-destroying permissions.
 backup(settingsPath);
-const node = (file) => `node "${path.join(GON_HOME, file)}"`;
+const node = (file) => `node "${path.join(GON_HOME, file)}"`; // statusline
 const ourHook = (h) => typeof h?.command === 'string' && h.command.includes(path.join(GON_HOME, 'hooks'));
 settings.hooks ??= {};
 for (const [event, groups] of Object.entries(settings.hooks)) {
@@ -206,22 +245,13 @@ for (const [event, groups] of Object.entries(settings.hooks)) {
     .filter((g) => g.hooks.length);
   if (!settings.hooks[event].length) delete settings.hooks[event];
 }
-// `only`: frequent hooks that matter in one mode only are gated in the shell, so the other mode never starts node.
-const add = (event, matcher, file, timeout, only) => {
-  const cmd = node(`hooks/${file}`);
-  const command =
-    only === 'free' ? `test "$GON_MODE" = free && ${cmd} || true` : only === 'structured' ? `test "$GON_MODE" = free || ${cmd}` : cmd;
-  (settings.hooks[event] ??= []).push({ ...(matcher ? { matcher } : {}), hooks: [{ type: 'command', command, timeout }] });
-};
-add('SessionStart', null, 'session-start.mjs', 5);
-add('UserPromptSubmit', null, 'context-nudge.mjs', 5);
-add('PreToolUse', 'Agent|Task', 'route-subagent.mjs', 5);
-add('PreToolUse', 'Read|Bash', 'guard-bigfile.mjs', 5); // free: still guards subagents, so no shell gate
-add('PreToolUse', 'ExitPlanMode', 'plan-gate.mjs', 5, 'structured');
-add('PostToolUse', null, 'meter.mjs', 5, 'free');
-add('SubagentStop', null, 'subagent-stop.mjs', 10);
-add('SessionEnd', null, 'session-end.mjs', 10);
-did('Hooks (8) → settings.json (meter chỉ cho model chính ở free; plan-gate chỉ ở structured; chặn file lớn: structured + subagent của free)');
+// Hook list lives in runtime/hooks.json (shared with `gon selftest`).
+let hookCount = 0;
+for (const [event, groups] of Object.entries(hookGroups(GON_HOME))) {
+  (settings.hooks[event] ??= []).push(...groups);
+  hookCount += groups.length;
+}
+did(t('Hooks ({n}) → settings.json: progress.md at session start, meter, data for gon report', { n: hookCount }));
 
 settings.env ??= {};
 for (const [key, val] of Object.entries({ CLAUDE_CODE_SUBAGENT_MODEL: 'sonnet', CLAUDE_CODE_SUBAGENT_EFFORT: 'high' })) {
@@ -236,9 +266,9 @@ const sl = settings.statusLine?.command || '';
 if (!settings.statusLine || sl.includes(GON_HOME) || args.has('--statusline')) {
   settings.statusLine = { type: 'command', command: node('statusline.mjs'), padding: 0 };
   state.statusLine = true;
-  did('Statusline: model · effort │ ctx │ $ │ 5h │ branch');
+  did(t('Statusline: mode · model · effort │ ctx/window │ $ │ 5h │ branch'));
 } else {
-  warn.push('Bạn đã có statusLine riêng: giữ nguyên (chạy lại với --statusline để dùng của gon). Hook nhắc context vẫn chạy bằng transcript.');
+  warn.push(t('You already have your own statusLine: left as is (run again with --statusline to use the gon one). The meter still reads context from the transcript.'));
 }
 
 const askRules = [
@@ -258,7 +288,7 @@ for (const r of askRules) {
     state.permissionsAdded.push(r);
   }
 }
-did('permissions.ask: hỏi trước khi xoá volume / prune / force-push');
+did(t('permissions.ask: ask before deleting volumes / prune / force-push'));
 write(settingsPath, JSON.stringify(settings, null, 2) + '\n');
 
 // 6. `gon` CLI on PATH.
@@ -274,22 +304,22 @@ if (!DRY) {
     fs.symlinkSync(target, link);
     state.binLink = link;
   } else {
-    warn.push(`${link} đã tồn tại và không phải của gon-kit: chạy CLI bằng: node ${target}`);
+    warn.push(t('{file} already exists and is not from gon-kit: run the CLI with: node {target}', { file: link, target }));
   }
 }
 did(`CLI: ${link}`);
-if (!(process.env.PATH || '').split(path.delimiter).includes(binDir)) warn.push(`${binDir} chưa nằm trong PATH. Thêm: export PATH="$HOME/.local/bin:$PATH"`);
+if (!(process.env.PATH || '').split(path.delimiter).includes(binDir)) warn.push(t('{dir} is not in PATH. Add: export PATH="$HOME/.local/bin:$PATH"', { dir: binDir }));
 
 state.files = [...new Set(state.files)];
 state.dirs = [...new Set(state.dirs)];
 write(path.join(GON_HOME, 'install-state.json'), JSON.stringify(state, null, 2) + '\n');
 
-console.log(`gon-kit ${VERSION}${DRY ? ' (dry-run, chưa ghi gì)' : ''}\n`);
+console.log(`gon-kit ${VERSION}${DRY ? ' ' + t('(dry-run, nothing written)') : ''}\n`);
 for (const l of log) console.log('  ✓ ' + l);
 for (const w of warn) console.log('  ! ' + w);
 if (!DRY) {
   console.log(`\nBackup: ${BACKUP}`);
-  console.log('Tiếp theo: khởi động lại Claude Code, chạy `gon doctor`, `gon init` trong repo muốn dùng. Thử mode free: `gon run free`.');
+  console.log(t('Next: restart Claude Code, run `gon doctor` and `gon selftest`, and `gon init` in the repo you want to use.'));
 }
 
 function findAgentNamed(name, ownDir) {
