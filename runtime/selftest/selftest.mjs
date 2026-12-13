@@ -129,12 +129,13 @@ export async function selftest({ verbose = false } = {}) {
     }, ['--allowedTools', 'Bash(echo *)']);
     check('free: [meter] tới model chính sau tool call', mains(s4.log).slice(1).some((x) => has(x, '[meter] context')));
 
-    // 5. prompt-time meter on a resumed session: facts only, no stop order, however large the context
-    const first = await session('native', { main: [[{ type: 'text', text: 'ok' }]], ctxBase: 400_000 });
+    // 5. prompt-time meter on a resumed session past the max: reports it as a fact; the rule lives in AGENTS.md
+    const first = await session('native', { main: [[{ type: 'text', text: 'ok' }]], ctxBase: cfg.context.hardTokens + 10_000 });
     const sid = first.out?.session_id;
     const s5 = sid ? await session('native', { main: [[{ type: 'text', text: 'ok' }]], ctxBase: 0, prompt: 'again' }, ['--resume', sid]) : { log: [] };
     const m5 = mains(s5.log);
-    check('meter lúc gửi prompt (resume): chỉ số liệu, không ra lệnh', m5.some((x) => has(x, '[meter] context 4')) && !m5.some((x) => has(x, '[gon] Context is')));
+    check(`meter lúc gửi prompt (resume, qua trần ${Math.round(cfg.context.hardTokens / 1000)}k): báo "past max"`, m5.some((x) => has(x, 'past max)')) && !m5.some((x) => has(x, '[gon] Context is')));
+    check('luật độ dài phiên nằm trong AGENTS.md mà model nhận', m5.some((x) => has(x, 'Session length')));
   } finally {
     mock.kill();
     if (!verbose) fs.rmSync(tmp, { recursive: true, force: true });

@@ -8,14 +8,16 @@ Model frontier giỏi lên nhanh hơn mọi quy trình viết tay. Một luật 
 
 | gon thêm | Vì sao model không tự có |
 |---|---|
-| **Sở thích và bối cảnh của bạn** (`~/.agents/AGENTS.md`): tiếng Việt, code shape, dữ liệu 1e7–1e8 dòng, ranh giới an toàn | Đó là chuyện của bạn, không suy ra được từ code |
+| **Sở thích và bối cảnh của bạn** (`~/.agents/AGENTS.md`): tiếng Việt, code shape, dữ liệu 1e7–1e8 dòng, ngân sách độ dài phiên, ranh giới an toàn | Đó là chuyện của bạn, không suy ra được từ code |
 | **Thông tin về runtime**: subagent built-in chạy Sonnet, agent nào chạy model nào | Model không thấy biến môi trường hay frontmatter của agent |
-| **Meter**: context, chi phí, subagent đã xong theo model, thời gian | Claude Code không cho model thấy các con số này |
+| **Meter**: context so với ngưỡng/trần của bạn, chi phí, subagent đã xong theo model, thời gian | Claude Code không cho model thấy các con số này |
 | **Bộ nhớ giữa các phiên**: `.agents/progress.md` và plan đang dở, nạp đầu phiên | Mỗi phiên mới bắt đầu trắng |
 | **Công cụ để model tự chọn dùng**: `reviewer` (Opus, mắt mới), `implementer` (Sonnet, rẻ), `data-prober`, skill `big-data` | Có thì model mới dùng được; dùng hay không là việc của model |
 | **Đo đạc**: `gon bench`, `gon report`, `gon selftest` | Để chính bạn kiểm chứng những gì ở trên, thay vì tin |
 
-Những gì gon **không** làm nữa: chèn quy trình làm việc, chặn hay viết lại lời gọi tool, giới hạn model của subagent, ra lệnh dừng theo ngưỡng token, bắt plan qua cổng kiểm.
+Những gì gon **không** làm nữa: chèn quy trình làm việc, chặn hay viết lại lời gọi tool, giới hạn model của subagent, bắt plan qua cổng kiểm.
+
+**Giới hạn độ dài phiên** vẫn giữ, vì đó là ngân sách của bạn chứ không phải cách làm việc: ngưỡng **350k** token context (xong phần việc đang làm thì ghi progress và đề nghị phiên mới), trần **400k** (không bắt đầu việc mới). Ngân sách nằm trong AGENTS.md cùng với các sở thích khác; meter chỉ báo con số.
 
 ## Thay đổi từ 0.2
 | 0.2 | 0.3 | Lý do |
@@ -23,7 +25,7 @@ Những gì gon **không** làm nữa: chèn quy trình làm việc, chặn hay 
 | Mode `structured` mặc định: profile quy trình, plan-gate, nhắc dừng ở 300k/350k | Bỏ. Mặc định là **`native`**: Claude Code nguyên bản + sở thích + meter + bộ nhớ | Prompt hệ thống của Claude Code là harness mà model được huấn luyện cùng. Quy trình viết tay của gon thì không |
 | `route-subagent`: hạ implementer xuống Sonnet trừ khi có `#opus`, ép effort | Bỏ hook. Chỉ giữ mặc định Sonnet/high cho subagent built-in khi model không chọn (env), và **nói cho model biết** điều đó | Mặc định để tiết kiệm thì tốt; còn khi model đã cố ý chọn Opus thì đừng chặn |
 | Hook chặn đọc file lớn | Bỏ | Claude Code tự chặn: `Read` từ chối file > 256 KB và file nhị phân; output Bash quá dài được lưu ra file |
-| Nhắc context: soft/hard → "làm xong rồi /wrap" | Meter ở mọi mode, chỉ báo số liệu, kể cả lúc bạn gửi prompt | Model tự quyết lúc nào nên ghi progress và mở phiên mới |
+| Hook nhắc context tự ra lệnh ở 300k/350k, chỉ ở structured | Ngưỡng 350k / trần 400k là ngân sách của bạn trong AGENTS.md. Meter ở mọi mode báo context so với hai mốc này; lúc vượt mốc thì báo ngay, và bạn nhận một dòng thông báo | Tách *luật* (của bạn, nằm một chỗ, sửa được) khỏi *số liệu* (của hook). Model biết vì sao phải dừng, nên dừng ở chỗ hợp lý thay vì dừng máy móc |
 | `/slice` có khuôn cứng (≤5 file, tag model, ≤6 task/phiên) + `/run-plan` | `/slice` chỉ giữ thứ giúp việc nối được qua các phiên (checkbox, mỗi bước tự hiểu được). Bỏ `/run-plan` | Cách chia và giao việc là của model |
 | `reviewer` "dùng sau mỗi task" | `reviewer` là lựa chọn, review được cả **plan trước khi code** | Ý tưởng từ elephant-goldfish-model: review trong cùng context không phải là mắt mới |
 | `gon report` không tách chi phí theo model | Có dòng **Chi phí theo model** (gồm cả subagent) | Trả lời thẳng câu "đẩy việc sang Sonnet có rẻ hơn không" |
@@ -42,7 +44,7 @@ Nếu bạn chưa sửa `~/.agents/AGENTS.md`, installer thay nó bằng bản m
 Yêu cầu: Node ≥ 18 trong PATH của shell không tương tác, git (cho bench). Khuyến nghị duckdb và python3.
 
 ## Dùng hằng ngày
-Cứ gõ `claude` như bình thường: đó là mode `native`. Statusline hiện `native Opus xhigh │ ctx 182k/1M │ $3.20 │ 5h 23% │ branch`.
+Cứ gõ `claude` như bình thường: đó là mode `native`. Statusline hiện `native Opus xhigh │ ctx 182k/350k │ $3.20 │ 5h 23% │ branch` (vàng khi qua ngưỡng, đỏ khi qua trần).
 
 ```bash
 gon run free "sửa rollup quý"     # thí nghiệm: prompt ~200 từ thay prompt của Claude Code, tool gọn
@@ -75,7 +77,7 @@ Mỗi lần chạy dùng một git worktree sạch từ HEAD, cùng model và ef
 
 ## Cài xong có gì
 ```
-~/.agents/AGENTS.md                 sở thích + bối cảnh + thông tin runtime (nạp mọi phiên, ~0,6k token)
+~/.agents/AGENTS.md                 sở thích + bối cảnh + thông tin runtime + ngân sách phiên (nạp mọi phiên, ~0,7k token)
 ~/.agents/gon/                      hooks, statusline, CLI, templates, selftest, config.json, metrics.jsonl
 ~/.claude/agents/gon/               implementer (sonnet/high) · reviewer (opus/medium, chỉ đọc) · data-prober (sonnet/medium)
 ~/.claude/skills/                   /slice · /wrap (bạn gọi) · big-data (model tự gọi)
@@ -86,6 +88,7 @@ Mỗi lần chạy dùng một git worktree sạch từ HEAD, cùng model và ef
 
 ## Tinh chỉnh (`~/.agents/gon/config.json`)
 - `defaultMode`: mode của `gon run` khi không ghi rõ (`native` | `free` | `bare`)
+- `context.softTokens` / `hardTokens`: ngưỡng và trần độ dài phiên (mặc định 350000 / 400000). Nâng cấp từ 0.1/0.2: giá trị bằng mặc định cũ được thay bằng mặc định mới, giá trị bạn tự đặt thì giữ
 - `meter.everyTokens` / `everyMinutes`: sau tool call, meter chỉ in khi context tăng ≥ 20k hoặc sau 10 phút. Lúc bạn gửi prompt thì luôn in
 - `free.tools` / `free.bareTools`: bộ tool của free / bare
 

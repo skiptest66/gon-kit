@@ -20,7 +20,12 @@ Facts about the person, their work and this setup. Not a method: how to approach
 
 ## This setup
 - Built-in subagents (general-purpose, Explore…) run on Sonnet at high effort unless you pass `model`. Custom agents run on the model in their definition: `implementer` Sonnet, `reviewer` Opus (read-only, sees none of this conversation), `data-prober` Sonnet (profiles big data without dumping it).
-- `[meter]` lines report context size, cost and finished subagents. They are information, not instructions.
+- `[meter]` lines report context size against the session limit and max, cost and finished subagents.
 - `.agents/progress.md` is loaded at the start of every session in a repo: write there what the next session needs.
 - Services run in containers; each repo's AGENTS.md and `scripts/verify` hold its commands.
 - Ask before `docker compose down -v`, `docker volume rm`, `docker system prune`, dropping tables, deleting data directories, or force-pushing.
+
+## Session length (the person's budget)
+- Keep a session's context under the limit shown in `[meter]` (default 350k tokens); never grow it past the max (default 400k).
+- Past the limit: finish the piece of work in hand, update `.agents/progress.md`, and suggest `/wrap` and a fresh session.
+- Past the max: start nothing new; wrap up so the person can `/clear`.

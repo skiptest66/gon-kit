@@ -31,10 +31,17 @@ export const mode = () => (['free', 'bare'].includes(process.env.GON_MODE) ? pro
 
 export const kTok = (n) => (n >= 1e6 ? `${+(n / 1e6).toFixed(2)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n));
 
-// FreeHand-style meter: facts the model can't see on its own, no instruction.
-export function meterLine(input, ctx) {
+// Which of the person's session limits (context.softTokens / hardTokens) the context has passed.
+export const limitLevel = (tokens, { softTokens, hardTokens }) => (tokens >= hardTokens ? 'max' : tokens >= softTokens ? 'limit' : null);
+
+// FreeHand-style meter: facts the model can't see on its own, including where the person's limits are.
+export function meterLine(input, ctx, limits) {
   const st = readState(input.session_id);
-  const parts = [`context ${ctx ? kTok(ctx.tokens) : '?'}${ctx?.window ? ` of ${kTok(ctx.window)}` : ''}`];
+  const lvl = ctx ? limitLevel(ctx.tokens, limits) : null;
+  const parts = [
+    `context ${ctx ? kTok(ctx.tokens) : '?'}${ctx?.window ? ` of ${kTok(ctx.window)}` : ''}` +
+      ` (limit ${kTok(limits.softTokens)}, max ${kTok(limits.hardTokens)}${lvl ? `: past ${lvl}` : ''})`,
+  ];
   if (st.cost != null) parts.push(`cost $${Number(st.cost).toFixed(2)}`);
   const subs = Object.entries(st.subagents || {});
   if (subs.length) parts.push(`subagents done ${subs.reduce((n, [, c]) => n + c, 0)} (${subs.map(([m, c]) => `${m} ${c}`).join(', ')})`);

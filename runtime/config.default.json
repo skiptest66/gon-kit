@@ -1,5 +1,9 @@
 {
   "defaultMode": "native",
+  "context": {
+    "softTokens": 350000,
+    "hardTokens": 400000
+  },
   "meter": {
     "everyTokens": 20000,
     "everyMinutes": 10

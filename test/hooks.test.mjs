@@ -42,21 +42,44 @@ test('meter after tool calls: every mode, throttled, facts only', () => {
   const dir = tmp('gon-tr-');
   const s = 's-meter';
   const first = run('hooks/meter.mjs', { session_id: s, hook_event_name: 'PostToolUse', transcript_path: ctxFile(dir, 50_000) });
-  assert.match(first.hookSpecificOutput.additionalContext, /^\[meter\] context 50k · 0 min · 1 tool calls$/);
+  assert.match(first.hookSpecificOutput.additionalContext, /^\[meter\] context 50k \(limit 350k, max 400k\) · 0 min · 1 tool calls$/);
   assert.equal(first.hookSpecificOutput.hookEventName, 'PostToolUse');
   assert.equal(run('hooks/meter.mjs', { session_id: s, hook_event_name: 'PostToolUse', transcript_path: ctxFile(dir, 65_000) }), null, '+15k: quiet');
   const grown = run('hooks/meter.mjs', { session_id: s, hook_event_name: 'PostToolUse', transcript_path: ctxFile(dir, 71_000) }, { GON_MODE: 'free' });
   assert.match(grown.hookSpecificOutput.additionalContext, /context 71k .*3 tool calls/);
-  assert.doesNotMatch(grown.hookSpecificOutput.additionalContext, /finish|wrap|stop|don't|limit|budget/i);
+  assert.doesNotMatch(grown.hookSpecificOutput.additionalContext, /finish|wrap|stop|don't|past/i);
+  assert.equal(grown.systemMessage, undefined);
 });
 
-test('meter at each prompt, never as an order, however large the context', () => {
+test('passing the limit and the max: reported at once, the person told once per level, reset after compact', () => {
+  const dir = tmp('gon-tr-');
+  const s = 's-limit';
+  const post = (ctx) => run('hooks/meter.mjs', { session_id: s, hook_event_name: 'PostToolUse', transcript_path: ctxFile(dir, ctx) });
+  post(340_000);
+  const soft = post(351_000);
+  assert.match(soft.hookSpecificOutput.additionalContext, /context 351k \(limit 350k, max 400k: past limit\)/, '+11k but crossing the limit is never throttled');
+  assert.match(soft.systemMessage, /qua ngưỡng 350k/);
+  assert.equal(post(352_000), null, 'same level: throttled again');
+  const hard = post(401_000);
+  assert.match(hard.hookSpecificOutput.additionalContext, /past max\)/);
+  assert.match(hard.systemMessage, /mức trần 400k/);
+  const prompt = run('hooks/meter.mjs', { session_id: s, hook_event_name: 'UserPromptSubmit', transcript_path: ctxFile(dir, 402_000) });
+  assert.equal(prompt.systemMessage, undefined, 'told once');
+  run('hooks/session-start.mjs', { session_id: s, source: 'compact', cwd: dir });
+  assert.equal(post(380_000), null, 'pre-compaction usage: nothing measured, nothing said');
+  const later = { timestamp: new Date(Date.now() + 60_000).toISOString() }; // usage written after the compaction
+  const again = run('hooks/meter.mjs', { session_id: s, hook_event_name: 'PostToolUse', transcript_path: ctxFile(dir, 355_000, later) });
+  assert.match(again.systemMessage, /qua ngưỡng/, 'a new crossing after /compact is reported again');
+});
+
+test('meter at each prompt: the model gets facts, never an order, however large the context', () => {
   const dir = tmp('gon-tr-');
   assert.equal(run('hooks/meter.mjs', { session_id: 's-p0', hook_event_name: 'UserPromptSubmit' }), null, 'nothing known yet: silent');
   const out = run('hooks/meter.mjs', { session_id: 's-p1', hook_event_name: 'UserPromptSubmit', transcript_path: ctxFile(dir, 900_000) });
   assert.equal(out.hookSpecificOutput.hookEventName, 'UserPromptSubmit');
-  assert.match(out.hookSpecificOutput.additionalContext, /^\[meter\] context 900k/);
-  assert.equal(out.systemMessage, undefined);
+  assert.match(out.hookSpecificOutput.additionalContext, /^\[meter\] context 900k \(limit 350k, max 400k: past max\)/);
+  assert.doesNotMatch(out.hookSpecificOutput.additionalContext, /wrap|finish|stop|clear/i, 'what to do is in AGENTS.md');
+  assert.match(out.systemMessage, /mức trần/, 'the person is told, in Vietnamese');
   assert.equal(run('hooks/meter.mjs', { session_id: 's-p1', hook_event_name: 'UserPromptSubmit', transcript_path: ctxFile(dir, 900_000) }).hookSpecificOutput.hookEventName, 'UserPromptSubmit', 'not throttled at prompts');
 });
 
@@ -84,10 +107,10 @@ test('statusline shows mode, context of window, cost; the meter reuses its snaps
   });
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /native.*Opus xhigh/);
-  assert.match(r.stdout, /ctx 330k.*\/1M/);
+  assert.match(r.stdout, /ctx 330k.*\/350k/);
   assert.match(r.stdout, /\$1\.23/);
   const out = run('hooks/meter.mjs', { session_id: 's-sl', hook_event_name: 'UserPromptSubmit' });
-  assert.match(out.hookSpecificOutput.additionalContext, /context 330k of 1M · cost \$1\.23/);
+  assert.match(out.hookSpecificOutput.additionalContext, /context 330k of 1M \(limit 350k, max 400k\) · cost \$1\.23/);
 });
 
 // ── session-start ──

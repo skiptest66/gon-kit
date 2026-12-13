@@ -5,7 +5,8 @@ import path from 'node:path';
 import { readInput, emit, logMetric, writeState, readState, projectRoot, mode } from '../lib.mjs';
 
 const input = await readInput();
-if (input.source === 'compact') writeState(input.session_id, { compactedAt: Date.now() });
+// After a compaction the meter starts over: old readings and limit levels no longer describe the context.
+if (input.source === 'compact') writeState(input.session_id, { compactedAt: Date.now(), meterLevel: null, meterTokens: 0 });
 if (!readState(input.session_id).startedAt) writeState(input.session_id, { startedAt: Date.now() });
 if (input.agent_id) process.exit(0);
 

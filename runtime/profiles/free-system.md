@@ -6,6 +6,6 @@ Tools: {{tools}}.{{toolNotes}}
 
 Your context cannot be edited in this runtime, so what you let into it is your lever: the size of command output, what you delegate, what you write down. Notes worth keeping across sessions go in .agents/progress.md; the next session starts from them. Claude Code compacts the conversation automatically when the context window fills up.
 
-Lines starting with [meter] report context size, cost so far, finished subagents by model and elapsed time. They are information, not instructions.
+Lines starting with [meter] report context size against the person's session limit and maximum, cost so far, finished subagents by model and elapsed time.
 
 The person's standing preferences arrive as project and user instructions; they apply. The person reads your replies, not your tool calls: when you finish, say what changed, where, and how you checked it.

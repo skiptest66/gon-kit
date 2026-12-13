@@ -111,7 +111,7 @@ test('upgrade from 0.2: old hooks, /run-plan and retired config keys are cleaned
       PostToolUse: [{ hooks: [oldHook('meter.mjs', 'test "$GON_MODE" = free && ')] }],
     },
   }));
-  fs.writeFileSync(path.join(gonHome, 'config.json'), JSON.stringify({ defaultMode: 'structured', context: { softTokens: 250000 }, planGate: { enabled: true }, meter: { everyTokens: 5000 } }));
+  fs.writeFileSync(path.join(gonHome, 'config.json'), JSON.stringify({ defaultMode: 'structured', context: { softTokens: 250000, hardTokens: 350000 }, planGate: { enabled: true }, meter: { everyTokens: 5000 } }));
   fs.writeFileSync(path.join(gonHome, 'install-state.json'), JSON.stringify({ version: '0.2.2', installedAt: '2026-12-01T00:00:00Z', claudeDir: claude, dirs: [path.join(claude, 'skills', 'run-plan')] }));
 
   const out = sh('bash', ['install.sh'], home);
@@ -122,7 +122,7 @@ test('upgrade from 0.2: old hooks, /run-plan and retired config keys are cleaned
   assert.ok(!fs.existsSync(path.join(claude, 'skills', 'run-plan')));
   assert.ok(!fs.existsSync(path.join(gonHome, 'hooks', 'plan-gate.mjs')));
   const cfg = JSON.parse(fs.readFileSync(path.join(gonHome, 'config.json'), 'utf8'));
-  assert.deepEqual(cfg, { defaultMode: 'native', meter: { everyTokens: 5000 } }, 'retired keys dropped, user tuning kept');
+  assert.deepEqual(cfg, { defaultMode: 'native', context: { softTokens: 250000 }, meter: { everyTokens: 5000 } }, 'retired keys and old defaults dropped, user tuning kept');
   assert.equal(JSON.parse(fs.readFileSync(path.join(gonHome, 'install-state.json'), 'utf8')).installedAt, '2026-12-01T00:00:00Z', 'report keeps the first install date');
 });
 
@@ -139,4 +139,13 @@ test('a broken config.json stops the installer before anything is removed', () =
   assert.equal(r.status, 1);
   assert.match(r.stderr, /config\.json không phải JSON hợp lệ/);
   assert.ok(fs.existsSync(path.join(gonHome, 'hooks', 'plan-gate.mjs')), 'old hooks left in place');
+});
+
+test('upgrade keeps your own limits, but never a limit at or above the max', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'gon-limits-'));
+  const gonHome = path.join(home, '.agents', 'gon');
+  fs.mkdirSync(gonHome, { recursive: true });
+  fs.writeFileSync(path.join(gonHome, 'config.json'), JSON.stringify({ context: { softTokens: 100000, hardTokens: 200000 } }));
+  sh('bash', ['install.sh'], home);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(gonHome, 'config.json'), 'utf8')), {}, '0.1 soft default would land above a custom 200k max: both reset');
 });

@@ -116,10 +116,27 @@ if (!userCfg) {
   did(`Tạo ${userCfgPath} (mode mặc định, meter, bộ tool của free ở đây)`);
 } else {
   const changes = [];
-  // → v0.3: context limits, subagent routing caps, plan-gate and the big-file guard are gone.
-  const dropped = ['routing', 'context', 'bigFile', 'planGate', 'prices'].filter((key) => key in userCfg);
+  // → v0.3: subagent routing caps, plan-gate and the big-file guard are gone.
+  const dropped = ['routing', 'bigFile', 'planGate', 'prices'].filter((key) => key in userCfg);
   for (const key of dropped) delete userCfg[key];
   if (dropped.length) changes.push(`bỏ khoá không còn dùng: ${dropped.join(', ')}`);
+  // Session limits: an old default (0.1: 100k/150k, 0.2: 300k/350k) gives way to the new one; your own value stays.
+  const ctx = userCfg.context || {};
+  const oldDefault = { softTokens: [100000, 300000], hardTokens: [150000, 350000] };
+  for (const [key, olds] of Object.entries(oldDefault)) {
+    if (olds.includes(ctx[key])) {
+      changes.push(`context.${key} ${ctx[key] / 1000}k (mặc định cũ) → mặc định mới`);
+      delete ctx[key];
+    }
+  }
+  // A kept value must still leave the limit below the max; otherwise both fall back to the defaults.
+  const defaults = JSON.parse(read(path.join(KIT, 'runtime', 'config.default.json'))).context;
+  if ((ctx.softTokens ?? defaults.softTokens) >= (ctx.hardTokens ?? defaults.hardTokens)) {
+    changes.push(`context: ngưỡng ≥ trần sau khi nâng cấp → dùng mặc định ${defaults.softTokens / 1000}k/${defaults.hardTokens / 1000}k`);
+    delete ctx.softTokens;
+    delete ctx.hardTokens;
+  }
+  if (userCfg.context && !Object.keys(ctx).length) delete userCfg.context;
   if (userCfg.defaultMode === 'structured') {
     userCfg.defaultMode = 'native';
     changes.push('defaultMode structured → native');

@@ -167,7 +167,7 @@ function cmdDoctor() {
   const cfgNow = loadConfig();
   const expected = JSON.parse(read(path.join(HERE, '..', 'hooks.json'))).length;
   say(ours === expected, `${ours}/${expected} hook của gon trong settings.json`);
-  say(true, `Mode mặc định của \`gon run\`: ${cfgNow.defaultMode} · free tools: ${cfgNow.free.tools}`);
+  say(true, `Mode mặc định của \`gon run\`: ${cfgNow.defaultMode} · ngưỡng phiên ${k(cfgNow.context.softTokens)}, trần ${k(cfgNow.context.hardTokens)} · free tools: ${cfgNow.free.tools}`);
   const sl = settings.statusLine?.command || '';
   say(sl.includes(GON_HOME) ? true : null, sl.includes(GON_HOME) ? 'Statusline của gon' : 'Statusline khác: meter đọc context từ transcript (không biết kích thước cửa sổ)');
   say(!!settings.env?.CLAUDE_CODE_SUBAGENT_MODEL, `CLAUDE_CODE_SUBAGENT_MODEL=${settings.env?.CLAUDE_CODE_SUBAGENT_MODEL || '(chưa đặt)'}`);
@@ -263,6 +263,7 @@ function readJson(p) {
 async function cmdReport(args) {
   const days = Number(args[args.indexOf('--days') + 1]) || 14;
   const asJson = args.includes('--json');
+  const { softTokens } = loadConfig().context;
   const state = readJson(path.join(GON_HOME, 'install-state.json'));
   const installed = state?.installedAt ? Date.parse(state.installedAt) : null;
   const now = Date.now();
@@ -328,6 +329,7 @@ async function cmdReport(args) {
     ['Số phiên', (r) => r.sessions],
     ['Context đỉnh: trung vị', (r) => k(pct(r.peaks, 50))],
     ['Context đỉnh: p90', (r) => k(pct(r.peaks, 90))],
+    [`% phiên vượt ngưỡng ${k(softTokens)}`, (r) => (r.sessions ? Math.round((100 * r.peaks.filter((p) => p >= softTokens).length) / r.sessions) + '%' : '-')],
     ['Call đầu tiên (prefix): trung vị', (r) => k(pct(r.prefixes, 50))],
     ['Prompt/phiên: trung vị', (r) => pct(r.prompts, 50)],
     ['Main: lượt gọi theo model', (r) => fmtModels(r.main, 'calls')],
