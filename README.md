@@ -29,6 +29,7 @@ Những gì gon **không** làm nữa: chèn quy trình làm việc, chặn hay 
 | `/slice` có khuôn cứng (≤5 file, tag model, ≤6 task/phiên) + `/run-plan` | `/slice` chỉ giữ thứ giúp việc nối được qua các phiên (checkbox, mỗi bước tự hiểu được). Bỏ `/run-plan` | Cách chia và giao việc là của model |
 | `reviewer` "dùng sau mỗi task" | `reviewer` là lựa chọn, review được cả **plan trước khi code** | Ý tưởng từ elephant-goldfish-model: review trong cùng context không phải là mắt mới |
 | AGENTS.md: "Reply in Vietnamese" | Mặc định làm và trả lời bằng **tiếng Anh**, kể cả khi bạn viết tiếng Việt. Muốn ngôn ngữ khác thì yêu cầu. Code, commit, comment luôn bằng tiếng Anh | Kit không gắn với một ngôn ngữ. Báo cáo giữa các agent (reviewer → model chính) không bị viết lại sang tiếng Việt, vốn tốn token hơn mà không ai đọc |
+| Output của `gon`, installer, selftest chỉ có tiếng Việt | Hai ngôn ngữ **en / vi**, chọn theo chuẩn CLI: `GON_LANG` → `lang` trong config → locale hệ thống (`LANGUAGE`, `LC_ALL`, `LC_MESSAGES`, `LANG`) → tiếng Anh. `gon lang vi` để đặt | Không áp đặt ngôn ngữ. Kiểu gettext: chuỗi tiếng Anh nằm trong code, bản dịch ở `runtime/locales/vi.json`; test bắt bản dịch thiếu hoặc thừa |
 | `gon report` không tách chi phí theo model | Có dòng **Chi phí theo model** (gồm cả subagent) | Trả lời thẳng câu "đẩy việc sang Sonnet có rẻ hơn không" |
 | 8 hook; ở mode mặc định, hook chặn file lớn chạy node ở mỗi lần Read/Bash | 5 hook; meter chạy node ở **mọi** lời gọi tool (~50 ms mỗi lần, mới ở mode mặc định) | Đổi 50 ms lấy việc model thấy số liệu ở mọi mode |
 
@@ -51,6 +52,7 @@ Cứ gõ `claude` như bình thường: đó là mode `native`. Statusline hiệ
 gon run free "sửa rollup quý"     # thí nghiệm: prompt ~200 từ thay prompt của Claude Code, tool gọn
 gon run bare                      # như free nhưng chỉ Bash,Agent (sát FreeHand nhất)
 gon mode free                     # đổi mode mặc định của `gon run`
+gon lang vi                       # output của gon bằng tiếng Việt (en | vi | auto = theo locale)
 ```
 Với việc kéo dài nhiều phiên: `/slice <mục tiêu>` viết plan vào `.agents/plans/`, `/wrap` ghi `.agents/progress.md` trước khi `/clear`. Phiên sau tự đọc cả hai.
 
@@ -89,6 +91,7 @@ Mỗi lần chạy dùng một git worktree sạch từ HEAD, cùng model và ef
 
 ## Tinh chỉnh (`~/.agents/gon/config.json`)
 - `defaultMode`: mode của `gon run` khi không ghi rõ (`native` | `free` | `bare`)
+- `lang`: ngôn ngữ của gon khi nói với *bạn* (`auto` | `en` | `vi`; mặc định `auto` = theo locale, không nhận ra thì tiếng Anh). `GON_LANG=vi` đè lên cho một lệnh. Model luôn nhận tiếng Anh; ngôn ngữ model trả lời bạn nằm trong AGENTS.md
 - `context.softTokens` / `hardTokens`: ngưỡng và trần độ dài phiên (mặc định 350000 / 400000). Nâng cấp từ 0.1/0.2: giá trị bằng mặc định cũ được thay bằng mặc định mới, giá trị bạn tự đặt thì giữ
 - `meter.everyTokens` / `everyMinutes`: sau tool call, meter chỉ in khi context tăng ≥ 20k hoặc sau 10 phút. Lúc bạn gửi prompt thì luôn in
 - `free.tools` / `free.bareTools`: bộ tool của free / bare

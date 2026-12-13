@@ -12,7 +12,7 @@ const hasClaude = !!spawnSync('sh', ['-c', 'command -v claude'], { encoding: 'ut
 
 test('gon selftest passes on the installed Claude Code', { skip: !hasClaude && 'claude not in PATH', timeout: 180_000 }, () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'gon-selftest-home-'));
-  const env = { ...process.env, HOME: home };
+  const env = { ...process.env, HOME: home, GON_LANG: 'en' };
   delete env.GON_HOME;
   delete env.CLAUDE_CONFIG_DIR;
   delete env.CLAUDECODE;

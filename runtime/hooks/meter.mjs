@@ -2,8 +2,8 @@
 // Facts the model can't see on its own: context size against the person's limits (context.softTokens /
 // hardTokens), cost, finished subagents, time. What to do about them is in ~/.agents/AGENTS.md, not here.
 // After tool calls it is throttled (context grew by meter.everyTokens, or meter.everyMinutes passed) except when
-// a limit is first passed; at each prompt it is always sent. The person is told once per limit.
-import { readInput, emit, loadConfig, currentContext, readState, writeState, meterLine, limitLevel, kTok } from '../lib.mjs';
+// a limit is first passed; at each prompt it is always sent. The person is told once per limit, in their language (lib t()).
+import { readInput, emit, loadConfig, currentContext, readState, writeState, meterLine, limitLevel, kTok, t } from '../lib.mjs';
 
 const input = await readInput();
 // Tool hooks also fire inside subagents (agent_id set). The meter is for the main model only.
@@ -34,7 +34,7 @@ const out = { hookSpecificOutput: { hookEventName: event, additionalContext: met
 if (crossed) {
   out.systemMessage =
     level === 'max'
-      ? `gon: session at ~${kTok(tokens)} tokens, past the ${kTok(cfg.context.hardTokens)} max. /wrap, then /clear.`
-      : `gon: session at ~${kTok(tokens)} tokens, past the ${kTok(cfg.context.softTokens)} limit. /wrap once the work in hand is done.`;
+      ? t('gon: session at ~{tokens} tokens, past the {max} max. /wrap, then /clear.', { tokens: kTok(tokens), max: kTok(cfg.context.hardTokens) })
+      : t('gon: session at ~{tokens} tokens, past the {limit} limit. /wrap once the work in hand is done.', { tokens: kTok(tokens), limit: kTok(cfg.context.softTokens) });
 }
 emit(out);

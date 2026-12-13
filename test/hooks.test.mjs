@@ -16,7 +16,7 @@ function run(script, input, env = {}) {
   const r = spawnSync('node', [path.join(RT, script)], {
     input: JSON.stringify(input),
     encoding: 'utf8',
-    env: { ...process.env, GON_HOME: GON, ...env },
+    env: { ...process.env, GON_HOME: GON, GON_LANG: 'en', ...env },
   });
   assert.equal(r.status, 0, r.stderr);
   return r.stdout ? JSON.parse(r.stdout) : null;
@@ -103,7 +103,7 @@ test('statusline shows mode, context of window, cost; the meter reuses its snaps
       rate_limits: { five_hour: { used_percentage: 23.5 } }, workspace: { current_dir: KIT },
     }),
     encoding: 'utf8',
-    env: { ...process.env, GON_HOME: GON },
+    env: { ...process.env, GON_HOME: GON, GON_LANG: 'en' },
   });
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /native.*Opus xhigh/);

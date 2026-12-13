@@ -39,7 +39,7 @@ console.log(JSON.stringify({ type: 'result', is_error: false, total_cost_usd: fr
   return { bin, log: path.join(dir, 'calls.jsonl'), claudeDir: tmp('gon-stub-claude-') };
 }
 const gon = (args, env, cwd) =>
-  spawnSync('node', [path.join(RT, 'bin', 'gon.mjs'), ...args], { cwd, encoding: 'utf8', env: { ...process.env, GON_HOME: GON, ...env } });
+  spawnSync('node', [path.join(RT, 'bin', 'gon.mjs'), ...args], { cwd, encoding: 'utf8', env: { ...process.env, GON_HOME: GON, GON_LANG: 'en', ...env } });
 
 test('gon run free replaces the system prompt and trims tools; native passes through', () => {
   const stub = stubClaude();
@@ -109,6 +109,6 @@ test('gon bench refuses an unknown mode before touching the repo', () => {
   spawnSync('git', ['init', '-q'], { cwd: repo });
   const r = gon(['bench', 'x', '--modes', 'native,structured'], {}, repo);
   assert.notEqual(r.status, 0);
-  assert.match(r.stderr, /mode không có: structured/);
+  assert.match(r.stderr, /unknown mode: structured/);
   assert.equal(spawnSync('git', ['worktree', 'list'], { cwd: repo, encoding: 'utf8' }).stdout.trim().split('\n').length, 1);
 });

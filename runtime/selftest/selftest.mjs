@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { GON_HOME, CLAUDE_DIR, loadConfig, hookGroups } from '../lib.mjs';
+import { GON_HOME, CLAUDE_DIR, loadConfig, hookGroups, t } from '../lib.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const RUNTIME = path.join(HERE, '..');
@@ -14,7 +14,7 @@ const SUB = 'SELFTEST-SUB';
 
 export async function selftest({ verbose = false } = {}) {
   const claude = process.env.GON_CLAUDE_BIN || spawnSync('sh', ['-c', 'command -v claude'], { encoding: 'utf8' }).stdout.trim();
-  if (!claude) return fail('Không tìm thấy `claude` trong PATH.');
+  if (!claude) return fail(t('`claude` not found in PATH.'));
   const version = spawnSync(claude, ['--version'], { encoding: 'utf8' }).stdout.trim();
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'gon-selftest-'));
   const home = path.join(tmp, 'home');
@@ -81,24 +81,24 @@ export async function selftest({ verbose = false } = {}) {
     // 1. native (plain `claude`): Claude Code's own prompt, plus memory and standing preferences; no method injected
     const s1 = await session('native', { main: [[{ type: 'text', text: 'ok' }]] });
     const m1 = mains(s1.log)[0];
-    check('native: system prompt của Claude Code giữ nguyên', m1 && !sysText(m1).includes('working with a person in their terminal') && sysText(m1).length > 3000, `${m1 ? sysText(m1).length : 0} ký tự`);
-    check('progress.md được nạp đầu phiên', m1 && has(m1, 'selftest-progress-marker'));
-    check('~/.agents/AGENTS.md được import qua CLAUDE.md', m1 && has(m1, 'Standing preferences'), fs.existsSync(path.join(home, '.agents', 'AGENTS.md')) ? '' : 'không có AGENTS.md');
-    check('native: không chèn quy trình (profile/plan-gate/nhắc dừng)', m1 && !has(m1, 'structured mode') && !has(m1, 'plan-gate') && !has(m1, '[gon] Context is'));
+    check(t('native: Claude Code system prompt kept as is'), m1 && !sysText(m1).includes('working with a person in their terminal') && sysText(m1).length > 3000, t('{n} chars', { n: m1 ? sysText(m1).length : 0 }));
+    check(t('progress.md is loaded at session start'), m1 && has(m1, 'selftest-progress-marker'));
+    check(t('~/.agents/AGENTS.md is imported via CLAUDE.md'), m1 && has(m1, 'Standing preferences'), fs.existsSync(path.join(home, '.agents', 'AGENTS.md')) ? '' : t('no AGENTS.md'));
+    check(t('native: no process injected (profile/plan-gate/stop reminders)'), m1 && !has(m1, 'structured mode') && !has(m1, 'plan-gate') && !has(m1, '[gon] Context is'));
 
     // 2. free / bare: system prompt replaced, tools trimmed
     const s2 = await session('free', { main: [[{ type: 'text', text: 'ok' }]] });
     const m2 = mains(s2.log)[0];
     const allowed = new Set([...cfg.free.tools.split(','), 'DeferredToolPlaceholder']);
-    const tools2 = (m2?.body.tools || []).map((t) => t.name);
-    check('free: system prompt được thay', m2 && sysText(m2).includes('working with a person in their terminal'));
-    check('free: bộ tool đúng free.tools', m2 && tools2.every((t) => allowed.has(t)), tools2.join(','));
+    const tools2 = (m2?.body.tools || []).map((tool) => tool.name);
+    check(t('free: system prompt replaced'), m2 && sysText(m2).includes('working with a person in their terminal'));
+    check(t('free: tool set matches free.tools'), m2 && tools2.every((tool) => allowed.has(tool)), tools2.join(','));
     const s2b = await session('bare', { main: [[{ type: 'text', text: 'ok' }]] });
     const m2b = mains(s2b.log)[0];
     const bareAllowed = new Set([...(cfg.free.bareTools || 'Bash,Agent').split(','), 'DeferredToolPlaceholder']);
-    const toolsB = (m2b?.body.tools || []).map((t) => t.name);
-    check('bare: chỉ còn free.bareTools', m2b && toolsB.every((t) => bareAllowed.has(t)), toolsB.join(','));
-    if (m1 && m2 && m2b) check(`prefix call đầu: native ${Math.round(size(m1) / 1000)}k ký tự · free ${Math.round(size(m2) / 1000)}k · bare ${Math.round(size(m2b) / 1000)}k`, size(m2b) <= size(m2) && size(m2) < size(m1));
+    const toolsB = (m2b?.body.tools || []).map((tool) => tool.name);
+    check(t('bare: only free.bareTools left'), m2b && toolsB.every((tool) => bareAllowed.has(tool)), toolsB.join(','));
+    if (m1 && m2 && m2b) check(t('first call prefix: native {native}k chars · free {free}k · bare {bare}k', { native: Math.round(size(m1) / 1000), free: Math.round(size(m2) / 1000), bare: Math.round(size(m2b) / 1000) }), size(m2b) <= size(m2) && size(m2) < size(m1));
 
     // 3. native subagents: built-in without model → sonnet/high (env); an explicit choice is kept (no cap);
     //    meter after tool calls reaches the main model only and counts finished subagents by model.
@@ -116,35 +116,35 @@ export async function selftest({ verbose = false } = {}) {
     const sub3 = subs(s3.log);
     const gp = sub3.find((x) => has(x, `${SUB} t1`));
     const impl = sub3.find((x) => has(x, `${SUB} t2`));
-    check('subagent built-in không ghi model → sonnet', gp && /sonnet/.test(gp.model), gp?.model);
-    check('subagent effort = high', gp && gp.body.output_config?.effort === 'high', JSON.stringify(gp?.body.output_config));
-    check('implementer gọi kèm opus → giữ opus (không cap)', impl && /opus/.test(impl.model), impl?.model);
-    check('native: [meter] tới model chính sau tool call', main3.slice(1).some((x) => has(x, '[meter] context')));
-    check('[meter] không lọt vào subagent', sub3.length > 0 && !sub3.some((x) => has(x, '[meter] context')), `${sub3.length} request subagent`);
-    check('[meter] đếm subagent đã xong theo model', main3.some((x) => has(x, 'subagents done 1 (sonnet 1)')));
+    check(t('built-in subagent without a model → sonnet'), gp && /sonnet/.test(gp.model), gp?.model);
+    check(t('subagent effort = high'), gp && gp.body.output_config?.effort === 'high', JSON.stringify(gp?.body.output_config));
+    check(t('implementer called with opus → opus kept (no cap)'), impl && /opus/.test(impl.model), impl?.model);
+    check(t('native: [meter] reaches the main model after a tool call'), main3.slice(1).some((x) => has(x, '[meter] context')));
+    check(t('[meter] does not leak into subagents'), sub3.length > 0 && !sub3.some((x) => has(x, '[meter] context')), t('{n} subagent requests', { n: sub3.length }));
+    check(t('[meter] counts finished subagents by model'), main3.some((x) => has(x, 'subagents done 1 (sonnet 1)')));
 
     // 4. free gets the same meter
     const s4 = await session('free', {
       main: [[{ type: 'tool_use', id: 'b2', name: 'Bash', input: { command: 'echo selftest', description: 'echo' } }], [{ type: 'text', text: 'done' }]],
     }, ['--allowedTools', 'Bash(echo *)']);
-    check('free: [meter] tới model chính sau tool call', mains(s4.log).slice(1).some((x) => has(x, '[meter] context')));
+    check(t('free: [meter] reaches the main model after a tool call'), mains(s4.log).slice(1).some((x) => has(x, '[meter] context')));
 
     // 5. prompt-time meter on a resumed session past the max: reports it as a fact; the rule lives in AGENTS.md
     const first = await session('native', { main: [[{ type: 'text', text: 'ok' }]], ctxBase: cfg.context.hardTokens + 10_000 });
     const sid = first.out?.session_id;
     const s5 = sid ? await session('native', { main: [[{ type: 'text', text: 'ok' }]], ctxBase: 0, prompt: 'again' }, ['--resume', sid]) : { log: [] };
     const m5 = mains(s5.log);
-    check(`meter lúc gửi prompt (resume, qua trần ${Math.round(cfg.context.hardTokens / 1000)}k): báo "past max"`, m5.some((x) => has(x, 'past max)')) && !m5.some((x) => has(x, '[gon] Context is')));
-    check('luật độ dài phiên nằm trong AGENTS.md mà model nhận', m5.some((x) => has(x, 'Session length')));
+    check(t('prompt-time meter (resume, past the {max}k max): reports "past max"', { max: Math.round(cfg.context.hardTokens / 1000) }), m5.some((x) => has(x, 'past max)')) && !m5.some((x) => has(x, '[gon] Context is')));
+    check(t('the session-length rule is in the AGENTS.md the model gets'), m5.some((x) => has(x, 'Session length')));
   } finally {
     mock.kill();
     if (!verbose) fs.rmSync(tmp, { recursive: true, force: true });
   }
 
-  console.log(`Claude Code ${version} · API giả tại localhost · HOME tạm${verbose ? `: ${tmp}` : ''}\n`);
+  console.log((verbose ? t('Claude Code {version} · fake API at localhost · temporary HOME: {tmp}', { version, tmp }) : t('Claude Code {version} · fake API at localhost · temporary HOME', { version })) + '\n');
   for (const r of results) console.log(`${r.ok ? '✓' : '✗'} ${r.name}${r.detail && !r.ok ? `  (${r.detail})` : ''}`);
   const bad = results.filter((r) => !r.ok).length;
-  console.log(bad ? `\n${bad} kiểm tra hỏng: phiên bản Claude Code này có thể đã đổi định dạng hook. Chạy lại với --verbose để giữ thư mục tạm.` : '\nMọi cơ chế của gon hoạt động trên phiên bản Claude Code này.');
+  console.log(bad ? t('\n{n} checks failed: this Claude Code version may have changed the hook format. Run again with --verbose to keep the temp directory.', { n: bad }) : t('\nEvery gon mechanism works on this Claude Code version.'));
   return bad ? 1 : 0;
 }
 

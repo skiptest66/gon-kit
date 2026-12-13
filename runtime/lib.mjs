@@ -26,6 +26,32 @@ function merge(base, over) {
 }
 const isObj = (v) => v && typeof v === 'object' && !Array.isArray(v);
 
+// Language of gon's own output to the person (CLI, installer, notices), never of what the model reads.
+// Standard CLI order: GON_LANG, then `lang` in config.json, then the POSIX locale (LANGUAGE, LC_ALL, LC_MESSAGES,
+// LANG, as gettext reads them), then English. Messages are gettext-style: the English text is the key, and
+// locales/<lang>.json maps it to a translation; a missing one falls back to English.
+export const LANGS = ['en', 'vi'];
+export function lang(env = process.env, configured = loadConfig().lang) {
+  const pick = (v) => (v || '').split(':').map((s) => s.slice(0, 2).toLowerCase()).find((l) => LANGS.includes(l));
+  const set = env.GON_LANG || configured;
+  if (set && set !== 'auto') return pick(set) || 'en';
+  const locale = env.LC_ALL || env.LC_MESSAGES || env.LANG;
+  if (!locale || /^(C|POSIX)\b/.test(locale)) return 'en'; // gettext ignores LANGUAGE under the C locale
+  return pick(env.LANGUAGE) || pick(locale) || 'en';
+}
+let catalog;
+export const t = (msg, vars = {}) => {
+  if (!catalog) {
+    const l = lang();
+    try {
+      catalog = l === 'en' ? {} : JSON.parse(fs.readFileSync(new URL(`./locales/${l}.json`, import.meta.url), 'utf8'));
+    } catch {
+      catalog = {};
+    }
+  }
+  return (catalog[msg] ?? msg).replace(/\{(\w+)\}/g, (m, k) => (k in vars ? String(vars[k]) : m));
+};
+
 // `gon run free|bare` sets GON_MODE; a plain `claude` session (or `gon run native`) is native.
 export const mode = () => (['free', 'bare'].includes(process.env.GON_MODE) ? process.env.GON_MODE : 'native');
 

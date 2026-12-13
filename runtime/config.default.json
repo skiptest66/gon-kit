@@ -1,5 +1,6 @@
 {
   "defaultMode": "native",
+  "lang": "auto",
   "context": {
     "softTokens": 350000,
     "hardTokens": 400000
