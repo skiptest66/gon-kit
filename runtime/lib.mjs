@@ -159,6 +159,7 @@ export async function summarizeTranscript(file) {
   let last = null;
   let peak = 0;
   let firstCtx = null; // context of the first main call ≈ system prompt + tools + instructions + first message
+  let cost = null;
   const rl = readline.createInterface({ input: fs.createReadStream(file), crlfDelay: Infinity });
   for await (const line of rl) {
     if (!line) continue;
@@ -173,6 +174,15 @@ export async function summarizeTranscript(file) {
       last = e.timestamp;
     }
     if (e.type === 'user' && isHumanPrompt(e)) prompts++;
+    // Claude Code writes a running cost-state entry (cost incl. subagents, lines changed by Edit/Write). Last one wins.
+    if (e.type === 'cost-state') {
+      cost = {
+        usd: e.totalCostUSD ?? null,
+        linesAdded: e.totalLinesAdded ?? 0,
+        linesRemoved: e.totalLinesRemoved ?? 0,
+        byModel: Object.fromEntries(Object.entries(e.modelUsage || {}).map(([m, u]) => [modelFamily(m), u.costUSD ?? 0])),
+      };
+    }
     const msg = e.message;
     if (e.type !== 'assistant' || !msg?.usage || msg.model === '<synthetic>') continue;
     const id = msg.id || e.requestId || e.uuid;
@@ -182,7 +192,7 @@ export async function summarizeTranscript(file) {
       firstCtx ??= contextOf(msg.usage);
     }
   }
-  return { main: byModel(main), side: byModel(side), prompts, first, last, peak, firstCtx };
+  return { main: byModel(main), side: byModel(side), prompts, first, last, peak, firstCtx, cost };
 }
 
 function byModel(map) {
@@ -216,4 +226,18 @@ export function projectRoot(dir) {
     if (up === d) return path.resolve(dir || process.cwd());
     d = up;
   }
+}
+
+// settings.json hook groups for this kit, from hooks.json. Used by the installer and `gon selftest`.
+export function hookGroups(gonHome, cfg) {
+  const spec = JSON.parse(fs.readFileSync(new URL('./hooks.json', import.meta.url), 'utf8'));
+  const out = {};
+  for (const h of spec) {
+    if (h.when === 'bigFile.enabled' && !cfg.bigFile?.enabled) continue;
+    const cmd = `node "${path.join(gonHome, 'hooks', h.file)}"`;
+    const command =
+      h.only === 'free' ? `test "$GON_MODE" = free && ${cmd} || true` : h.only === 'structured' ? `test "$GON_MODE" = free || ${cmd}` : cmd;
+    (out[h.event] ??= []).push({ ...(h.matcher ? { matcher: h.matcher } : {}), hooks: [{ type: 'command', command, timeout: h.timeout }] });
+  }
+  return out;
 }

@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { hookGroups, loadConfig } from '../runtime/lib.mjs';
 
 const KIT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const HOME = os.homedir();
@@ -196,7 +197,7 @@ did(`Rules theo đuôi file → ${path.join(CLAUDE_DIR, 'rules')} (chỉ nạp k
 
 // 5. settings.json: hooks, env, statusline, ask-before-destroying permissions.
 backup(settingsPath);
-const node = (file) => `node "${path.join(GON_HOME, file)}"`;
+const node = (file) => `node "${path.join(GON_HOME, file)}"`; // statusline
 const ourHook = (h) => typeof h?.command === 'string' && h.command.includes(path.join(GON_HOME, 'hooks'));
 settings.hooks ??= {};
 for (const [event, groups] of Object.entries(settings.hooks)) {
@@ -206,22 +207,15 @@ for (const [event, groups] of Object.entries(settings.hooks)) {
     .filter((g) => g.hooks.length);
   if (!settings.hooks[event].length) delete settings.hooks[event];
 }
-// `only`: frequent hooks that matter in one mode only are gated in the shell, so the other mode never starts node.
-const add = (event, matcher, file, timeout, only) => {
-  const cmd = node(`hooks/${file}`);
-  const command =
-    only === 'free' ? `test "$GON_MODE" = free && ${cmd} || true` : only === 'structured' ? `test "$GON_MODE" = free || ${cmd}` : cmd;
-  (settings.hooks[event] ??= []).push({ ...(matcher ? { matcher } : {}), hooks: [{ type: 'command', command, timeout }] });
-};
-add('SessionStart', null, 'session-start.mjs', 5);
-add('UserPromptSubmit', null, 'context-nudge.mjs', 5);
-add('PreToolUse', 'Agent|Task', 'route-subagent.mjs', 5);
-add('PreToolUse', 'Read|Bash', 'guard-bigfile.mjs', 5); // free: still guards subagents, so no shell gate
-add('PreToolUse', 'ExitPlanMode', 'plan-gate.mjs', 5, 'structured');
-add('PostToolUse', null, 'meter.mjs', 5, 'free');
-add('SubagentStop', null, 'subagent-stop.mjs', 10);
-add('SessionEnd', null, 'session-end.mjs', 10);
-did('Hooks (8) → settings.json (meter chỉ cho model chính ở free; plan-gate chỉ ở structured; chặn file lớn: structured + subagent của free)');
+// Hook list lives in runtime/hooks.json (shared with `gon selftest`). Mode-specific hooks are gated in the shell,
+// so the other mode never starts node; the big-file guard is registered only when bigFile.enabled is true.
+const cfgNow = loadConfig();
+let hookCount = 0;
+for (const [event, groups] of Object.entries(hookGroups(GON_HOME, cfgNow))) {
+  (settings.hooks[event] ??= []).push(...groups);
+  hookCount += groups.length;
+}
+did(`Hooks (${hookCount}) → settings.json (meter: model chính ở free; plan-gate: structured; chặn file lớn: ${cfgNow.bigFile.enabled ? 'bật' : 'tắt, bật bằng bigFile.enabled rồi cài lại'})`);
 
 settings.env ??= {};
 for (const [key, val] of Object.entries({ CLAUDE_CODE_SUBAGENT_MODEL: 'sonnet', CLAUDE_CODE_SUBAGENT_EFFORT: 'high' })) {

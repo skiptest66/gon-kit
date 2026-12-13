@@ -11,6 +11,8 @@ const KIT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const RT = path.join(KIT, 'runtime');
 const tmp = (p) => fs.mkdtempSync(path.join(os.tmpdir(), p));
 const GON = tmp('gon-home-');
+// The big-file guard is opt-in since 0.3; these tests exercise it, so turn it on here.
+fs.writeFileSync(path.join(GON, 'config.json'), JSON.stringify({ bigFile: { enabled: true } }));
 
 function run(script, input, env = {}) {
   const r = spawnSync('node', [path.join(RT, script)], {
@@ -69,6 +71,18 @@ test('Explore gets sonnet/medium; unknown or missing type untouched', () => {
 });
 
 // ── guard-bigfile ──
+test('big-file guard is off unless enabled', () => {
+  const home = tmp('gon-default-');
+  const dir = tmp('gon-data-');
+  fs.writeFileSync(path.join(dir, 'big.csv'), Buffer.alloc(6 * 1024 * 1024, 'a'));
+  const r = spawnSync('node', [path.join(RT, 'hooks/guard-bigfile.mjs')], {
+    input: JSON.stringify({ session_id: 's', cwd: dir, tool_name: 'Read', tool_input: { file_path: 'big.csv' } }),
+    encoding: 'utf8', env: { ...process.env, GON_HOME: home },
+  });
+  assert.equal(r.status, 0);
+  assert.equal(r.stdout, '');
+});
+
 test('big raw data is blocked, slices and pipes are not', () => {
   const dir = tmp('gon-data-');
   fs.writeFileSync(path.join(dir, 'big.csv'), Buffer.alloc(6 * 1024 * 1024, 'a'));
@@ -184,4 +198,18 @@ test('session-end and subagent-stop log usage by model (dedup by message id)', (
   const s = metrics().filter((m) => m.event === 'subagent').at(-1);
   assert.equal(s.usage.sonnet.calls, 1);
   assert.equal(s.type, 'implementer');
+});
+
+test('transcript summary reads Claude Code cost-state (cost incl. subagents, lines changed)', async () => {
+  const { summarizeTranscript } = await import(path.join(RT, 'lib.mjs'));
+  const dir = tmp('gon-cost-');
+  const f = transcript(dir, [
+    asst('c1', 'claude-opus-5-5', 20_000),
+    { type: 'cost-state', totalCostUSD: 0.1, totalLinesAdded: 3, totalLinesRemoved: 1, modelUsage: {} },
+    asst('c2', 'claude-opus-5-5', 30_000),
+    { type: 'cost-state', totalCostUSD: 0.25, totalLinesAdded: 12, totalLinesRemoved: 4, modelUsage: { 'claude-opus-5-5': { costUSD: 0.2 }, 'claude-sonnet-5-5': { costUSD: 0.05 } } },
+  ]);
+  const s = await summarizeTranscript(f);
+  assert.deepEqual(s.cost, { usd: 0.25, linesAdded: 12, linesRemoved: 4, byModel: { opus: 0.2, sonnet: 0.05 } });
+  assert.equal(s.firstCtx, 20_000);
 });

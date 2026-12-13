@@ -20,9 +20,11 @@
     "everyMinutes": 5
   },
   "free": {
-    "tools": "Bash,Read,Edit,Write,Agent,Skill,ExitPlanMode,WebFetch,WebSearch"
+    "tools": "Bash,Read,Edit,Write,Agent,Skill,ExitPlanMode,WebFetch,WebSearch",
+    "bareTools": "Bash,Agent"
   },
   "bigFile": {
+    "enabled": false,
     "maxMB": 5,
     "allowReadLimit": 200,
     "textExtensions": [".csv", ".tsv", ".json", ".jsonl", ".ndjson", ".log", ".sql", ".xml"],

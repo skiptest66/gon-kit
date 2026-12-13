@@ -11,6 +11,7 @@ const KIT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const RT = path.join(KIT, 'runtime');
 const tmp = (p) => fs.mkdtempSync(path.join(os.tmpdir(), p));
 const GON = tmp('gon-free-home-');
+fs.writeFileSync(path.join(GON, 'config.json'), JSON.stringify({ bigFile: { enabled: true } }));
 const FREE = { GON_MODE: 'free' };
 
 function run(script, input, env = {}) {
@@ -132,6 +133,11 @@ test('gon run free replaces the system prompt and trims tools; structured passes
   assert.ok(prompt.split(/\s+/).length < 300, 'runtime description stays short');
   assert.equal(free.args[free.args.indexOf('--tools') + 1], 'Bash,Read,Edit,Write,Agent,Skill,ExitPlanMode,WebFetch,WebSearch');
   assert.deepEqual(structured.args, ['--resume']);
+  assert.equal(gon(['run', 'bare'], env, cwd).status, 0);
+  const bare = fs.readFileSync(stub.log, 'utf8').trim().split('\n').map((l) => JSON.parse(l)).at(-1);
+  assert.equal(bare.mode, 'free', 'bare runs the free hooks');
+  assert.equal(bare.args[bare.args.indexOf('--tools') + 1], 'Bash,Agent');
+  assert.match(bare.args[bare.args.indexOf('--system-prompt') + 1], /Tools: Bash, Agent\./);
   assert.equal(structured.mode, 'structured');
 });
 

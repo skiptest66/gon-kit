@@ -46,7 +46,7 @@ test('install → reinstall → uninstall leaves user config as it was', () => {
   assert.equal(s.statusLine.command, '~/my-status.sh', 'user statusline kept');
   assert.equal(s.env.FOO, '1');
   assert.equal(s.env.CLAUDE_CODE_SUBAGENT_MODEL, 'sonnet');
-  assert.equal(s.hooks.PreToolUse.length, 4, 'user hook + 3 gon matchers');
+  assert.equal(s.hooks.PreToolUse.length, 3, 'user hook + 2 gon matchers (big-file guard is opt-in)');
   assert.ok(s.hooks.SessionEnd && s.hooks.SubagentStop && s.hooks.UserPromptSubmit && s.hooks.SessionStart && s.hooks.PostToolUse);
   assert.match(s.hooks.PostToolUse[0].hooks[0].command, /^test "\$GON_MODE" = free && node /);
   assert.ok(s.permissions.ask.includes('Bash(docker volume rm *)'));
@@ -66,7 +66,7 @@ test('install → reinstall → uninstall leaves user config as it was', () => {
 
   // gon doctor runs against the installed copy.
   const doc = sh(path.join(home, '.local', 'bin', 'gon'), ['doctor'], home);
-  assert.match(doc, /8\/8 hook/);
+  assert.match(doc, /7\/7 hook/);
   assert.match(doc, /TỔNG/);
 
   sh('bash', ['uninstall.sh'], home);

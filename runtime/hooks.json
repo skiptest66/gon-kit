@@ -1,0 +1,10 @@
+[
+  { "event": "SessionStart", "file": "session-start.mjs", "timeout": 5 },
+  { "event": "UserPromptSubmit", "file": "context-nudge.mjs", "timeout": 5 },
+  { "event": "PreToolUse", "matcher": "Agent|Task", "file": "route-subagent.mjs", "timeout": 5 },
+  { "event": "PreToolUse", "matcher": "Read|Bash", "file": "guard-bigfile.mjs", "timeout": 5, "when": "bigFile.enabled" },
+  { "event": "PreToolUse", "matcher": "ExitPlanMode", "file": "plan-gate.mjs", "timeout": 5, "only": "structured" },
+  { "event": "PostToolUse", "file": "meter.mjs", "timeout": 5, "only": "free" },
+  { "event": "SubagentStop", "file": "subagent-stop.mjs", "timeout": 10 },
+  { "event": "SessionEnd", "file": "session-end.mjs", "timeout": 10 }
+]

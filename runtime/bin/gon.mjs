@@ -6,7 +6,7 @@ import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import {
-  GON_HOME, CLAUDE_DIR, loadConfig, readMetrics, summarizeTranscript, addUsage, projectRoot,
+  GON_HOME, CLAUDE_DIR, loadConfig, readMetrics, summarizeTranscript, addUsage, projectRoot, modelFamily,
 } from '../lib.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -166,8 +166,9 @@ function cmdDoctor() {
 
   const settings = readJson(path.join(CLAUDE_DIR, 'settings.json')) || {};
   const ours = JSON.stringify(settings.hooks || {}).split(path.join(GON_HOME, 'hooks')).length - 1;
-  say(ours >= 8, `${ours}/8 hook của gon trong settings.json`);
   const cfgNow = loadConfig();
+  const expected = cfgNow.bigFile.enabled ? 8 : 7;
+  say(ours >= expected, `${ours}/${expected} hook của gon trong settings.json${cfgNow.bigFile.enabled ? '' : ' (chặn file lớn đang tắt)'}`);
   say(true, `Mode mặc định của \`gon run\`: ${cfgNow.defaultMode} · ngưỡng context ${k(cfgNow.context.softTokens)}/${k(cfgNow.context.hardTokens)} · free tools: ${cfgNow.free.tools}`);
   const sl = settings.statusLine?.command || '';
   say(sl.includes(GON_HOME) ? true : null, sl.includes(GON_HOME) ? 'Statusline của gon' : 'Statusline khác: hook nhắc context sẽ đọc transcript thay thế');
@@ -296,7 +297,7 @@ async function cmdReport(args) {
     const inWin = files.filter((x) => x.mtime >= w.from && x.mtime < w.to && !benchSessions.has(x.session) && (!w.mode || x.mode === w.mode));
     if (w.mode === 'free' && !inWin.length) continue;
     process.stderr.write(`${w.label}: đọc ${inWin.length} transcript…\n`);
-    const r = { label: w.label, sessions: 0, peaks: [], prefixes: [], prompts: [], main: {}, sub: {} };
+    const r = { label: w.label, sessions: 0, peaks: [], prefixes: [], prompts: [], costs: [], added: 0, removed: 0, main: {}, sub: {} };
     for (const x of inWin) {
       let s;
       try {
@@ -315,6 +316,9 @@ async function cmdReport(args) {
       r.peaks.push(s.peak);
       if (s.firstCtx) r.prefixes.push(s.firstCtx);
       r.prompts.push(s.prompts);
+      if (s.cost?.usd != null) r.costs.push(s.cost.usd);
+      r.added += s.cost?.linesAdded || 0;
+      r.removed += s.cost?.linesRemoved || 0;
       addUsage(r.main, s.main);
     }
     const ms = metrics.filter(
@@ -348,11 +352,14 @@ async function cmdReport(args) {
     ['Subagent: % lượt gọi trên opus', (r) => share(r.sub, 'opus')],
     ['Subagent: output token', (r) => fmtModels(r.sub, 'output')],
   ];
+  rows.push(['Chi phí (Claude Code ghi): tổng', (r) => (r.costs.length ? usd(r.costs.reduce((a, b) => a + b, 0)) : '-')]);
+  rows.push(['Chi phí/phiên: trung vị', (r) => (r.costs.length ? usd(pct(r.costs, 50)) : '-')]);
+  rows.push(['Dòng +/− qua Edit/Write', (r) => (r.sessions ? `+${r.added}/−${r.removed}` : '-')]);
   if (cfg.prices) rows.push(['Ước tính USD (giá trong config)', (r) => '$' + (cost(r.main, cfg.prices) + cost(r.sub, cfg.prices)).toFixed(2)]);
-  const w0 = 32;
+  const w0 = 35;
   const colW = 30;
   console.log('\n' + ''.padEnd(w0) + results.map((r) => r.label.padEnd(colW)).join(''));
-  for (const [label, f] of rows) console.log(label.padEnd(w0) + results.map((r) => String(f(r)).padEnd(colW)).join(''));
+  for (const [label, f] of rows) console.log(label.padEnd(w0) + results.map((r) => String(r.sessions ? f(r) : '-').padEnd(colW)).join(''));
 
   for (const r of results.slice(installed ? 1 : 0)) {
     const h = r.hooks;
@@ -364,6 +371,7 @@ async function cmdReport(args) {
   console.log('\nGhi chú: "Trước" lấy theo thời điểm sửa transcript; phiên bench không tính. Số phiên ít thì đừng vội kết luận; so sánh có kiểm soát: gon bench.');
 }
 
+const usd = (n) => (n == null ? '?' : '$' + (n < 1 ? n.toFixed(3) : n.toFixed(2)));
 const countBy = (xs, f) => xs.reduce((o, x) => ((o[f(x)] = (o[f(x)] || 0) + 1), o), {});
 function pct(xs, p) {
   if (!xs.length) return 0;
@@ -388,18 +396,32 @@ function cost(u, prices) {
 // ───────────────────────────── run / mode ─────────────────────────────
 // free: Claude Code's system prompt is replaced by a ~200-word runtime description and the tool set is trimmed.
 // structured: plain Claude Code plus gon's working-method profile (injected by the SessionStart hook).
+// bare: free with the smallest tool set (free.bareTools, default Bash,Agent), closest to FreeHand's single shell.
+// Lets a bench separate the effect of the short prompt from the effect of fewer tools.
 function launchSpec(m, extraArgs, cwd, cfg) {
-  const env = { ...process.env, GON_MODE: m };
-  if (m !== 'free') return { claudeArgs: extraArgs, env };
+  const env = { ...process.env, GON_MODE: m === 'bare' ? 'free' : m };
+  if (m !== 'free' && m !== 'bare') return { claudeArgs: extraArgs, env };
+  const tools = m === 'bare' ? cfg.free.bareTools || 'Bash,Agent' : cfg.free.tools;
   // --system-prompt replaces the whole default prompt, including its cwd/env/git sections, so we fill those in.
   const prompt = read(path.join(HERE, '..', 'profiles', 'free-system.md'))
     .replace('{{cwd}}', cwd)
     .replace('{{platform}}', `${os.platform()} ${os.release()}`)
     .replace('{{date}}', new Date().toISOString().slice(0, 10))
-    .replace('{{tools}}', cfg.free.tools.split(',').join(', '))
+    .replace('{{tools}}', tools.split(',').join(', '))
+    .replace('{{toolNotes}}', toolNotes(tools.split(',')))
     .replace('{{budget}}', k(cfg.context.hardTokens));
   // User args first, our flags last: `--tools <tools...>` is variadic and would swallow a positional prompt after it.
-  return { claudeArgs: [...extraArgs, '--system-prompt', prompt, '--tools', cfg.free.tools], env };
+  return { claudeArgs: [...extraArgs, '--system-prompt', prompt, '--tools', tools], env };
+}
+
+// Describe only the tools this session really has.
+function toolNotes(tools) {
+  const notes = {
+    Bash: 'Bash takes a timeout you choose and can run long jobs in the background.',
+    Agent: 'Agent starts a subagent in its own context that returns a summary; built-in subagents run on Sonnet unless you pass a model, custom ones on the model in their definition.',
+    Skill: 'Skill loads a knowledge pack from the list you are given.',
+  };
+  return tools.filter((t) => notes[t]).map((t) => ' ' + notes[t]).join('');
 }
 
 const claudeBin = () => process.env.GON_CLAUDE_BIN || 'claude';
@@ -407,7 +429,7 @@ const claudeBin = () => process.env.GON_CLAUDE_BIN || 'claude';
 function cmdRun(args) {
   const cfg = loadConfig();
   const rest = [...args];
-  const m = ['free', 'structured'].includes(rest[0]) ? rest.shift() : cfg.defaultMode || 'structured';
+  const m = ['free', 'structured', 'bare'].includes(rest[0]) ? rest.shift() : cfg.defaultMode || 'structured';
   if (rest[0] === '--') rest.shift();
   const { claudeArgs, env } = launchSpec(m, rest, process.cwd(), cfg);
   const child = spawn(claudeBin(), claudeArgs, { stdio: 'inherit', env });
@@ -453,10 +475,14 @@ const git = (cwd, ...a) => spawnSync('git', a, { cwd, encoding: 'utf8' });
 
 async function cmdBench(args) {
   const o = parseOpts(args, ['keep', 'yolo']);
+  if (o.yolo && process.getuid?.() === 0) {
+    console.error('--yolo không chạy được khi là root: Claude Code từ chối bypassPermissions dưới root. Chạy bench bằng user thường (trong container/VM), hoặc dùng --allow.');
+    process.exit(1);
+  }
   const taskArg = o._.join(' ');
   if (!taskArg) {
     console.log(`gon bench <task.md | "mô tả việc"> [tuỳ chọn]
-  --modes structured,free   các mode so sánh (mặc định cả hai)
+  --modes structured,free   các mode so sánh (mặc định cả hai; thêm bare = free chỉ với Bash,Agent)
   --runs 3                  số lần mỗi mode (xen kẽ thứ tự; mặc định 1)
   --model opus --effort xhigh   giống nhau cho mọi mode
   --allow "Bash(cargo *),Bash(pnpm *)"   lệnh được chạy không cần hỏi (-p không hỏi được)
@@ -501,7 +527,8 @@ async function cmdBench(args) {
       process.stderr.write(`▶ ${m} #${i} …`);
       const t0 = Date.now();
       const r = spawnSync(claudeBin(), claudeArgs, {
-        cwd: wt, env, encoding: 'utf8', maxBuffer: 64 << 20, timeout: (Number(o.timeout) || 60) * 60_000,
+        // stdin closed: `claude -p` otherwise waits 3 s for piped input on every run.
+        cwd: wt, env, encoding: 'utf8', maxBuffer: 64 << 20, timeout: (Number(o.timeout) || 60) * 60_000, stdio: ['ignore', 'pipe', 'pipe'],
       });
       const wall = Date.now() - t0;
       fs.writeFileSync(path.join(outDir, `${m}-${i}.stderr.log`), r.stderr || '');
@@ -512,11 +539,12 @@ async function cmdBench(args) {
       const row = {
         mode: m, run: i, exit: r.status, timedOut: r.error?.code === 'ETIMEDOUT', isError: res?.is_error ?? !res,
         costUsd: res?.total_cost_usd ?? null, ms: res?.duration_ms ?? wall, turns: res?.num_turns ?? null,
+        costByModel: Object.fromEntries(Object.entries(res?.modelUsage || {}).map(([m, u]) => [modelFamily(m), u.costUSD ?? 0])),
         session: res?.session_id ?? null, peak: tr?.peak ?? null, prefix: tr?.firstCtx ?? null, sub: tr?.sub ?? {},
         verify, diff,
       };
       results.push(row);
-      process.stderr.write(` ${verify ? (verify.pass ? 'verify ✓' : 'verify ✗') : ''} $${(row.costUsd ?? 0).toFixed(2)} ${(row.ms / 60000).toFixed(1)}m\n`);
+      process.stderr.write(` ${verify ? (verify.pass ? 'verify ✓' : 'verify ✗') : ''} ${usd(row.costUsd)} ${(row.ms / 60000).toFixed(1)}m\n`);
       if (!o.keep) git(root, 'worktree', 'remove', '--force', wt);
     }
   }
@@ -530,12 +558,13 @@ async function cmdBench(args) {
 
   const cols = [
     ['mode', (r) => r.mode], ['#', (r) => r.run], ['verify', (r) => (r.verify ? (r.verify.pass ? '✓' : '✗') : '-')],
-    ['$', (r) => (r.costUsd == null ? '?' : r.costUsd.toFixed(2))], ['phút', (r) => (r.ms / 60000).toFixed(1)],
+    ['$', (r) => usd(r.costUsd)], ['phút', (r) => (r.ms / 60000).toFixed(1)],
     ['turns', (r) => r.turns ?? '?'], ['ctx đỉnh', (r) => (r.peak ? k(r.peak) : '?')], ['prefix', (r) => (r.prefix ? k(r.prefix) : '?')],
     ['+/-', (r) => `+${r.diff.added}/-${r.diff.removed}`], ['file', (r) => r.diff.files],
     ['subagent', (r) => fmtModels(r.sub, 'calls')],
+    ['$ theo model', (r) => Object.entries(r.costByModel || {}).map(([m, c]) => `${m} ${usd(c)}`).join(' · ') || '-'],
   ];
-  const widths = [11, 3, 7, 7, 6, 6, 9, 7, 13, 5, 24];
+  const widths = [11, 3, 7, 8, 6, 6, 9, 7, 13, 5, 22, 30];
   console.log('\n' + cols.map(([h], j) => String(h).padEnd(widths[j])).join(''));
   for (const r of results) console.log(cols.map(([, f], j) => String(f(r)).padEnd(widths[j])).join(''));
 
@@ -544,7 +573,7 @@ async function cmdBench(args) {
     const rs = results.filter((r) => r.mode === m);
     const mean = (f) => rs.reduce((n, r) => n + (f(r) || 0), 0) / rs.length;
     const passed = rs.filter((r) => r.verify?.pass).length;
-    console.log(`  ${m.padEnd(11)} verify ${verifyCmd ? `${passed}/${rs.length}` : '-'} · $${mean((r) => r.costUsd).toFixed(2)} · ${(mean((r) => r.ms) / 60000).toFixed(1)} phút · ctx đỉnh ${k(mean((r) => r.peak))} · +${Math.round(mean((r) => r.diff.added))}/-${Math.round(mean((r) => r.diff.removed))} dòng`);
+    console.log(`  ${m.padEnd(11)} verify ${verifyCmd ? `${passed}/${rs.length}` : '-'} · ${usd(mean((r) => r.costUsd))} · ${(mean((r) => r.ms) / 60000).toFixed(1)} phút · ctx đỉnh ${k(mean((r) => r.peak))} · +${Math.round(mean((r) => r.diff.added))}/-${Math.round(mean((r) => r.diff.removed))} dòng`);
   }
   console.log(`\nKết quả: ${record}${o.keep ? `\nWorktree: ${outDir}` : ''}`);
   if (runs < 3) console.log('Ít lần chạy: chênh lệch nhỏ có thể chỉ là nhiễu. Nên ≥3 lần mỗi mode trên vài việc tiêu biểu.');
@@ -606,13 +635,19 @@ function cmdConfig() {
 }
 
 // Dispatch last, so every const above is initialized before a command runs.
-const commands = { init: cmdInit, doctor: cmdDoctor, report: cmdReport, config: cmdConfig, run: cmdRun, mode: cmdMode, bench: cmdBench };
+async function cmdSelftest(args) {
+  const { selftest } = await import('../selftest/selftest.mjs');
+  process.exitCode = await selftest({ verbose: args.includes('--verbose') });
+}
+
+const commands = { init: cmdInit, doctor: cmdDoctor, report: cmdReport, config: cmdConfig, run: cmdRun, mode: cmdMode, bench: cmdBench, selftest: cmdSelftest };
 if (!commands[cmd]) {
   console.log(`gon: công cụ đi kèm gon-kit
 
-  gon run [free|structured] [args claude]   mở Claude Code theo mode (mặc định: gon mode)
+  gon run [free|structured|bare] [args]     mở Claude Code theo mode (mặc định: gon mode)
   gon mode [free|structured]                xem / đổi mode mặc định của gon run
   gon bench <task> [--runs 3 ...]           A/B: chạy cùng một việc ở mỗi mode trên worktree riêng
+  gon selftest [--verbose]                  chạy Claude Code thật với API giả: kiểm tra hook/meter/routing, không tốn quota
   gon init [--force]                        tạo AGENTS.md, scripts/verify, .agents/ cho repo hiện tại
   gon doctor                                kiểm tra cài đặt + ước lượng token luôn nạp mỗi phiên
   gon report [--days 14]                    phiên trước/sau khi cài, tách theo mode

@@ -1,0 +1,39 @@
+# Ghi chú nghiên cứu gon-kit 0.3 (11/12/2026)
+
+## Cách thử
+Claude Code lồng bên trong sandbox không đăng nhập được, nên không gọi được model thật. Thay vào đó, binary Claude Code thật (2.1.345) được trỏ `ANTHROPIC_BASE_URL` tới một API giả ở localhost (`runtime/selftest/mock-api.mjs`). API giả trả lời theo kịch bản (text hoặc tool_use) và ghi lại **toàn bộ request** Claude Code gửi đi. Nhờ vậy thấy được chính xác model nhận gì: system prompt, tool, hook context, model và effort của từng subagent. Mỗi lần chạy dùng một HOME tạm có cài kit, và không tốn quota.
+
+`gon selftest` đóng gói đúng quy trình này để bạn chạy lại trên máy mình, nhất là sau mỗi lần nâng cấp Claude Code.
+
+## Kết quả
+
+### Đúng như thiết kế
+- `--system-prompt` (trong `gon run free`) thay toàn bộ system prompt: 7.162 → 1.652 ký tự. CLAUDE.md, import `@~/.agents/AGENTS.md`, danh sách skill/agent và hook vẫn được nạp.
+- Prefix của call đầu (system + tool + hướng dẫn + một prompt ngắn): structured ≈ 55k ký tự, free ≈ 32k (−42%), bare (`Bash,Agent`) ≈ 18k (−67%). Tool chiếm phần lớn: 12 tool / 31k ký tự ở structured, 9 tool / 17k ở free. Riêng mô tả tool Agent là 5,3k ký tự, Bash 4k.
+- Subagent không dùng system prompt của phiên chính (prompt của subagent dài như nhau ở hai mode: 3.255 ký tự cho general-purpose, 2.927 cho implementer).
+- `--tools` có áp vào subagent: ở free, subagent nhận đúng 9 tool như phiên chính; ở structured thì 8.
+- Subagent có tool Agent (gọi lồng được, theo `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH`).
+- Routing: general-purpose không ghi model → `claude-sonnet-5-5`, `output_config.effort = high`. implementer gọi kèm `model: "opus"`: structured hạ xuống sonnet; free giữ opus và effort lấy từ frontmatter (high).
+- PreToolUse `updatedInput` + `additionalContext` có tác dụng với tool Agent. Dòng `[gon] …` hiện trong request kế tiếp của model chính.
+- PostToolUse `additionalContext` vào context dưới dạng một message system riêng, ngay sau tool result. Meter chỉ tới model chính; request của subagent không có dòng `[meter]`.
+- SessionStart: profile structured và progress.md được nạp ở startup, compact và resume, không bị nhân đôi khi resume nhiều lần.
+- Nhắc context: ở 334k → thông báo soft, ở 374k → hard. Sau `/compact`, không có nhắc nhầm theo số đo cũ.
+- `gon bench` chạy đủ vòng với binary thật: worktree, `--allowedTools`, tìm transcript, verify, diff, dọn dẹp.
+
+### Phát hiện dẫn tới thay đổi ở 0.3
+1. **Claude Code tự bảo vệ context trước file lớn.** `Read` từ chối file > 256 KB ("exceeds maximum allowed size") và file nhị phân ("cannot read binary files… Use a skill for this file type"). `cat` một file 6 MB qua Bash trả về `<persisted-output>`: output được lưu ra file, model chỉ nhận ~2,2 KB xem trước. Vì vậy hook chặn file lớn của gon gần như thừa, và nó chạy thêm một tiến trình node cho mỗi lần Read/Bash. → Tắt mặc định (`bigFile.enabled`).
+2. **Transcript có entry `cost-state`** với `totalCostUSD` (gồm cả subagent), `modelUsage[model].costUSD`, `totalLinesAdded/Removed` (qua Edit/Write). → `gon report` hiển thị chi phí thật mà không cần bảng giá. `gon bench` lấy chi phí theo model từ `modelUsage` trong kết quả `-p`.
+3. **`claude -p` chờ stdin 3 giây** nếu stdin không đóng. → bench đóng stdin, mỗi lần chạy đỡ 3 giây.
+4. **`--permission-mode bypassPermissions` bị từ chối khi chạy dưới root**, đúng như tài liệu Claude Code. → `gon bench --yolo` báo lỗi sớm, kèm hướng dẫn.
+5. **ExitPlanMode bị tắt hẳn trong `-p`** ("disabled for this session, in subagents as well as here"). → Bench không đo được bước duyệt plan; plan-gate chỉ có tác dụng ở phiên tương tác.
+6. Chi phí nhỏ hiện `$0.00` → hiển thị 3 chữ số thập phân khi dưới $1.
+
+### Không kiểm được ở đây
+- Statusline (chỉ chạy ở phiên tương tác) và plan-gate (ExitPlanMode chỉ có khi tương tác).
+- Free có làm việc *tốt hơn* không: cần model thật. Đó là việc của `gon bench` trên máy bạn.
+
+## Gợi ý thí nghiệm tiếp theo (khi có quota)
+1. `gon selftest` sau khi cài, để chắc mọi thứ chạy trên phiên bản Claude Code của bạn.
+2. Ba việc tiêu biểu × `--runs 3` × hai mode, cùng `--model opus --effort xhigh`. So verify pass → $ → phút → +/- dòng.
+3. `--modes structured,free,bare` để tách tác động của *prompt* khỏi tác động của *tool* (bare = prompt của free + chỉ `Bash,Agent`). FreeHand không tách riêng hai yếu tố này trong ablation.
+4. Một tuần dùng thật rồi xem `gon report`: chi phí/phiên và % phiên vượt 300k của mỗi mode.

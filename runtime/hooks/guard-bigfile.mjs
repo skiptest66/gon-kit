@@ -1,13 +1,15 @@
-// PreToolUse (Read|Bash): keep raw data files out of the context window.
-// Free mode leaves this call to the main model, but subagents (Sonnet/Haiku) keep the guard in both modes.
+// PreToolUse (Read|Bash), opt-in (bigFile.enabled): redirect raw data reads to duckdb / data-prober.
+// Off by default since 0.3: Claude Code already refuses Read over 256 KB and binary files, and stores large
+// Bash output in a file with a short preview, so this hook only adds the duckdb hint.
+// Free mode leaves this call to the main model; subagents (Sonnet/Haiku) keep the guard in both modes.
 import fs from 'node:fs';
 import path from 'node:path';
 import { readInput, emit, loadConfig, logMetric, mode } from '../lib.mjs';
 
 const input = await readInput();
-if (mode() === 'free' && !input.agent_id) process.exit(0);
-const ti = input.tool_input || {};
 const cfg = loadConfig().bigFile;
+if (!cfg.enabled || (mode() === 'free' && !input.agent_id)) process.exit(0);
+const ti = input.tool_input || {};
 const cwd = input.cwd || process.cwd();
 const maxBytes = cfg.maxMB * 1024 * 1024;
 
