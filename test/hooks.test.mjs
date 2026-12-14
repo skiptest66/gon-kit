@@ -95,7 +95,8 @@ test('meter: subagents get none, sidechain usage and pre-compaction usage do not
 });
 
 // ── statusline ──
-test('statusline shows mode, context of window, cost; the meter reuses its snapshot', () => {
+test('statusline shows mode, context of window, cost, kit version; the meter reuses its snapshot', () => {
+  fs.writeFileSync(path.join(GON, 'VERSION'), '9.8.7\n');
   const r = spawnSync('node', [path.join(RT, 'statusline.mjs')], {
     input: JSON.stringify({
       session_id: 's-sl', model: { id: 'claude-opus-5-5', display_name: 'Opus' }, effort: { level: 'xhigh' },
@@ -109,6 +110,7 @@ test('statusline shows mode, context of window, cost; the meter reuses its snaps
   assert.match(r.stdout, /native.*Opus xhigh/);
   assert.match(r.stdout, /ctx 330k.*\/350k/);
   assert.match(r.stdout, /\$1\.23/);
+  assert.match(r.stdout, /gon 9\.8\.7/);
   const out = run('hooks/meter.mjs', { session_id: 's-sl', hook_event_name: 'UserPromptSubmit' });
   assert.match(out.hookSpecificOutput.additionalContext, /context 330k of 1M \(limit 350k, max 400k\) · cost \$1\.23/);
 });

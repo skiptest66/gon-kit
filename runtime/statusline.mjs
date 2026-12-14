@@ -1,8 +1,8 @@
-// Status line: mode · model · effort │ context used / the person's limit │ session cost │ 5h limit │ branch.
+// Status line: mode · model · effort │ context used / the person's limit │ session cost │ 5h limit │ branch │ gon-kit version.
 // Also snapshots context size, window and cost for the meter hook.
 import fs from 'node:fs';
 import path from 'node:path';
-import { readInput, writeState, mode, loadConfig, limitLevel } from './lib.mjs';
+import { readInput, writeState, mode, loadConfig, limitLevel, GON_HOME } from './lib.mjs';
 
 const d = await readInput();
 const cw = d.context_window || {};
@@ -31,6 +31,9 @@ const five = d.rate_limits?.five_hour?.used_percentage;
 if (five != null) parts.push(`5h ${Math.round(five)}%`);
 const branch = gitBranch(d.workspace?.current_dir || d.cwd);
 if (branch) parts.push(c(90, branch));
+let kitVersion = null;
+try { kitVersion = fs.readFileSync(path.join(GON_HOME, 'VERSION'), 'utf8').trim(); } catch {} // installer copies VERSION into GON_HOME
+if (kitVersion) parts.push(c(90, `gon ${kitVersion}`));
 process.stdout.write(parts.join(c(90, ' │ ')));
 
 function gitBranch(dir) {

@@ -46,7 +46,7 @@ Nếu bạn chưa sửa `~/.agents/AGENTS.md`, installer thay nó bằng bản m
 Yêu cầu: Node ≥ 18 trong PATH của shell không tương tác, git (cho bench). Khuyến nghị duckdb và python3.
 
 ## Dùng hằng ngày
-Cứ gõ `claude` như bình thường: đó là mode `native`. Statusline hiện `native Opus xhigh │ ctx 182k/350k │ $3.20 │ 5h 23% │ branch` (vàng khi qua ngưỡng, đỏ khi qua trần).
+Cứ gõ `claude` như bình thường: đó là mode `native`. Statusline hiện `native Opus xhigh │ ctx 182k/350k │ $3.20 │ 5h 23% │ branch │ gon 0.3.0` (vàng khi qua ngưỡng, đỏ khi qua trần).
 
 ```bash
 gon run free "sửa rollup quý"     # thí nghiệm: prompt ~200 từ thay prompt của Claude Code, tool gọn
