@@ -15,7 +15,7 @@ const FREE = { GON_MODE: 'free' };
 
 function run(script, input, env = {}) {
   const r = spawnSync('node', [path.join(RT, script)], {
-    input: JSON.stringify(input), encoding: 'utf8', env: { ...process.env, GON_HOME: GON, ...env },
+    input: JSON.stringify(input), encoding: 'utf8', env: { ...process.env, GON_HOME: GON, GON_LANG: 'en', ...env },
   });
   assert.equal(r.status, 0, r.stderr);
   return r.stdout ? JSON.parse(r.stdout) : null;
@@ -116,7 +116,7 @@ console.log(JSON.stringify({ type: 'result', is_error: false, total_cost_usd: fr
   return { bin, log: path.join(dir, 'calls.jsonl'), claudeDir: tmp('gon-stub-claude-') };
 }
 const gon = (args, env, cwd) =>
-  spawnSync('node', [path.join(RT, 'bin', 'gon.mjs'), ...args], { cwd, encoding: 'utf8', env: { ...process.env, GON_HOME: GON, ...env } });
+  spawnSync('node', [path.join(RT, 'bin', 'gon.mjs'), ...args], { cwd, encoding: 'utf8', env: { ...process.env, GON_HOME: GON, GON_LANG: 'en', ...env } });
 
 test('gon run free replaces the system prompt and trims tools; structured passes through', () => {
   const stub = stubClaude();
@@ -172,4 +172,18 @@ test('gon bench runs each mode in its own worktree and records cost, diff, verif
   assert.equal(s.peak, 40005);
   assert.equal(s.sub.sonnet.calls, 1);
   assert.equal(g('worktree', 'list').stdout.trim().split('\n').length, 1, 'worktrees cleaned up');
+});
+
+test('gon run --lang sets the reply language for the child and strips the flag', () => {
+  // The child is node itself (not the stub): a shebang script can't be spawned on Windows.
+  const show = 'console.log(JSON.stringify({ args: process.argv.slice(1), reply: process.env.GON_REPLY_LANG, lang: process.env.GON_LANG }))';
+  const env = { GON_CLAUDE_BIN: process.execPath, GON_LANG: 'en' };
+  const r = gon(['run', 'native', '--lang', 'vi', '-e', show, 'a b'], env, tmp('gon-proj-'));
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(JSON.parse(r.stdout), { args: ['a b'], reply: 'vi', lang: 'vi' });
+  const plain = JSON.parse(gon(['run', 'native', '-e', show], { ...env, GON_REPLY_LANG: '' }, tmp('gon-proj-')).stdout);
+  assert.equal(plain.reply, '', 'no flag, no reply language');
+  const bad = gon(['run', 'native', '--lang', 'xx', '-e', show], env, tmp('gon-proj-'));
+  assert.equal(bad.status, 1);
+  assert.match(bad.stderr, /Unknown language: xx \(available: en, vi\)/);
 });

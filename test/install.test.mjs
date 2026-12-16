@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 const KIT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 function sh(cmd, args, home, extraEnv = {}) {
-  const env = { ...process.env, HOME: home, USERPROFILE: home, PATH: process.env.PATH, ...extraEnv }; // USERPROFILE: os.homedir() on Windows
+  const env = { ...process.env, HOME: home, USERPROFILE: home, PATH: process.env.PATH, GON_LANG: 'en', ...extraEnv }; // USERPROFILE: os.homedir() on Windows
   delete env.GON_HOME;
   delete env.CLAUDE_CONFIG_DIR;
   const r = spawnSync(cmd, args, { encoding: 'utf8', env, cwd: KIT });
@@ -40,8 +40,8 @@ test('install → reinstall → uninstall leaves user config as it was', () => {
   assert.equal(fs.readFileSync(path.join(claude, 'CLAUDE.md'), 'utf8'), '# my rules\n- be brief\n', 'dry-run writes nothing');
 
   const out = sh('bash', ['install.sh'], home);
-  assert.match(out, /statusLine riêng/);
-  assert.match(out, /skill .*wrap không phải của gon-kit/);
+  assert.match(out, /own statusLine/);
+  assert.match(out, /Skill .*wrap already exists and is not from gon-kit/);
   const s = JSON.parse(fs.readFileSync(path.join(claude, 'settings.json'), 'utf8'));
   assert.equal(s.statusLine.command, '~/my-status.sh', 'user statusline kept');
   assert.equal(s.env.FOO, '1');
@@ -67,7 +67,7 @@ test('install → reinstall → uninstall leaves user config as it was', () => {
   // gon doctor runs against the installed copy.
   const doc = sh(path.join(home, '.local', 'bin', 'gon'), ['doctor'], home);
   assert.match(doc, /8\/8 hook/);
-  assert.match(doc, /TỔNG/);
+  assert.match(doc, /TOTAL/);
 
   sh('bash', ['uninstall.sh'], home);
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(claude, 'settings.json'), 'utf8')), userSettings);

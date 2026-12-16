@@ -21,4 +21,4 @@ Verify: <command>
 
 3. Durable knowledge: if this session produced a non-obvious decision or gotcha that a future agent would otherwise undo (e.g. "don't set X because Y"), draft `.agents/decisions/<NNNN>-<slug>.md` with: Context, Decision, Why, Revisit when. Leave it uncommitted so the user reviews it in the diff. Don't record things the code already says.
 4. If uncommitted changes pass the verify command, propose a commit message. Commit only if the user says so.
-5. Reply in ≤8 lines: what was saved, the next step, and: "Gõ /clear để mở phiên mới — phiên sau sẽ tự đọc progress.md."
+5. Reply in ≤8 lines: what was saved, the next step, and: "Type /clear to start a new session; it will read progress.md on its own." (in the reply language of this session)

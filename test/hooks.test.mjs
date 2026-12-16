@@ -16,7 +16,7 @@ function run(script, input, env = {}) {
   const r = spawnSync('node', [path.join(RT, script)], {
     input: JSON.stringify(input),
     encoding: 'utf8',
-    env: { ...process.env, GON_HOME: GON, ...env },
+    env: { ...process.env, GON_HOME: GON, GON_LANG: 'en', ...env },
   });
   assert.equal(r.status, 0, r.stderr);
   return r.stdout ? JSON.parse(r.stdout) : null;
@@ -156,6 +156,17 @@ test('session start injects progress and next plan task', () => {
   assert.match(empty.hookSpecificOutput.additionalContext, /structured mode/);
   assert.equal(run('hooks/session-start.mjs', { session_id: 's-empty-free', source: 'startup', cwd: tmp('gon-none-') }, { GON_MODE: 'free' }), null, 'free mode: no method injected');
   assert.equal(run('hooks/session-start.mjs', { session_id: 's-empty-native', source: 'startup', cwd: tmp('gon-none-') }, { GON_MODE: 'native' }), null, 'native mode: no method injected');
+});
+
+test('session start announces the reply language of gon run --lang, for the main session only', () => {
+  const start = (extra, env) => run('hooks/session-start.mjs', { session_id: 's-reply', source: 'startup', cwd: tmp('gon-none-'), ...extra }, env);
+  const line = /Reply language for this session: Vietnamese \(started with gon run --lang vi\)\. Code, identifiers, commit messages and code comments stay English\./;
+  assert.match(start({}, { GON_REPLY_LANG: 'vi' }).hookSpecificOutput.additionalContext, line, 'structured');
+  assert.match(start({}, { GON_REPLY_LANG: 'vi', GON_MODE: 'free' }).hookSpecificOutput.additionalContext, line, 'free');
+  assert.equal(start({ agent_id: 'sub1' }, { GON_REPLY_LANG: 'vi' }), null, 'not for subagents');
+  assert.equal(start({}, { GON_REPLY_LANG: 'en', GON_MODE: 'free' }), null, 'English is the default: nothing to say');
+  assert.equal(start({}, { GON_REPLY_LANG: 'xx', GON_MODE: 'free' }), null, 'unknown code ignored');
+  assert.equal(start({}, { GON_REPLY_LANG: '', GON_MODE: 'free' }), null, 'unset');
 });
 
 // ── plan-gate ──

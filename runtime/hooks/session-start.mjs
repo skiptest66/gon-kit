@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { readInput, emit, logMetric, writeState, readState, projectRoot, mode, loadConfig, kTok } from '../lib.mjs';
+import { readInput, emit, logMetric, writeState, readState, projectRoot, mode, loadConfig, kTok, LANGS, LANG_NAMES } from '../lib.mjs';
 
 const input = await readInput();
 if (input.source === 'compact') writeState(input.session_id, { compactedAt: Date.now() });
@@ -11,6 +11,10 @@ if (!readState(input.session_id).startedAt) writeState(input.session_id, { start
 
 const root = projectRoot(input.cwd);
 const parts = [];
+
+const reply = process.env.GON_REPLY_LANG;
+if (!input.agent_id && reply !== 'en' && LANGS.includes(reply))
+  parts.push(`[gon] Reply language for this session: ${LANG_NAMES[reply]} (started with gon run --lang ${reply}). Code, identifiers, commit messages and code comments stay English.`);
 
 if (mode() === 'structured' && !input.agent_id) {
   const { softTokens, hardTokens } = loadConfig().context;

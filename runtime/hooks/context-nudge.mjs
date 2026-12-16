@@ -1,7 +1,7 @@
 // UserPromptSubmit.
 // Structured: past the soft/hard limit, tell Claude what to do (and the person, once per level).
 // Free and native: give Claude the meter (facts only) and let it decide.
-import { readInput, emit, loadConfig, logMetric, currentContext, readState, writeState, mode, meterLine, kTok } from '../lib.mjs';
+import { readInput, emit, loadConfig, logMetric, t, currentContext, readState, writeState, mode, meterLine, kTok } from '../lib.mjs';
 
 const input = await readInput();
 const cfg = loadConfig();
@@ -30,8 +30,8 @@ const out = { hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additiona
 if (!shown[level]) {
   out.systemMessage =
     level === 'hard'
-      ? `gon: phiên đã ~${kTok(ctx.tokens)} token. Nên /wrap rồi /clear ngay sau câu này.`
-      : `gon: phiên đã ~${kTok(ctx.tokens)} token. Xong việc đang làm thì /wrap và mở phiên mới.`;
+      ? t('gon: session at ~{tokens} tokens. /wrap, then /clear right after this reply.', { tokens: kTok(ctx.tokens) })
+      : t('gon: session at ~{tokens} tokens. Once the work in hand is done, /wrap and open a new session.', { tokens: kTok(ctx.tokens) });
   writeState(input.session_id, { nudged: { ...shown, [level]: Date.now() } });
   logMetric({ event: 'nudge', session: input.session_id, level, tokens: ctx.tokens, source: ctx.source });
 }

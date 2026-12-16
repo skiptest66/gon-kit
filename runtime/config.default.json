@@ -1,5 +1,6 @@
 {
   "defaultMode": "structured",
+  "lang": "auto",
   "routing": {
     "enabled": true,
     "overrideMarker": "#opus",

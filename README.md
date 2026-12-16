@@ -1,4 +1,4 @@
-# gon-kit 0.3.1
+# gon-kit 0.3.2
 
 Bộ cài cho Claude Code trên máy local, giờ có **ba mode** để bạn tự kiểm chứng một câu hỏi: harness (prompt dài, workflow, luật dừng, cổng kiểm plan…) giúp model hay trói model?
 
@@ -21,7 +21,7 @@ FreeHand giữ phía model cực nhỏ: khoảng 200 từ mô tả, một tool `
 | Model tự sửa context của nó | ✗ Claude Code không cho model sửa transcript. Model chỉ kiểm soát được thứ đi *vào* context (cắt output, giao subagent, ghi `.agents/progress.md`). Claude Code vẫn tự compact gần 367K trên model 1M |
 | Không có hook chặn | ✓ Ở free, model chính không bị chặn file lớn và không qua plan-gate. Vẫn giữ quy tắc *hỏi trước* khi xoá volume/prune/force-push, vì đó là ranh giới an toàn của bạn, không phải chiến lược |
 
-**Giữ nguyên ở cả hai mode** (vì là sở thích/yêu cầu của bạn, không phải cách làm): trả lời tiếng Việt, các luật code shape, dữ liệu phải aggregate trong engine, subagent built-in mặc định chạy Sonnet khi model không chỉ định. Subagent (implementer, reviewer, data-prober) vẫn giữ prompt có cấu trúc, đúng với kết quả của FreeHand: model rẻ hơn thì cần khung.
+**Giữ nguyên ở cả hai mode** (vì là sở thích/yêu cầu của bạn, không phải cách làm): model làm việc bằng tiếng Anh theo mặc định (trả lời bằng ngôn ngữ khác khi bạn yêu cầu, hoặc khi mở phiên bằng `gon run --lang vi`), các luật code shape, dữ liệu phải aggregate trong engine, subagent built-in mặc định chạy Sonnet khi model không chỉ định. Subagent (implementer, reviewer, data-prober) vẫn giữ prompt có cấu trúc, đúng với kết quả của FreeHand: model rẻ hơn thì cần khung.
 
 ## Ba mode
 
@@ -60,6 +60,8 @@ gon run native                    # Claude Code nguyên bản + meter
 gon run free                      # phiên free trong thư mục hiện tại
 gon run free "sửa rollup quý"      # kèm prompt; mọi tham số khác được chuyển thẳng cho claude
 gon run                           # theo mode mặc định (gon mode free | native | structured)
+gon run --lang vi                 # model trả lời tiếng Việt trong phiên này (code, commit, comment vẫn tiếng Anh)
+gon lang [auto|en|vi]             # xem / đổi ngôn ngữ đầu ra của gon (en, vi hoặc theo locale)
 alias cf='gon run free'           # nếu thích
 ```
 Statusline hiện mode (`struct`/`native`/`free`), model, effort, `ctx 182k/350k`, nhánh git và bản gon-kit (`gon 0.3.1`).
@@ -106,6 +108,7 @@ Quy trình gợi ý để có kết luận đáng tin:
 
 ## Tinh chỉnh (`~/.agents/gon/config.json`)
 - `defaultMode`: mode của `gon run` khi không ghi rõ
+- `lang`: ngôn ngữ đầu ra của gon (`auto` | `en` | `vi`; `GON_LANG` ghi đè). Chỉ là chữ gon hiển thị cho bạn: model luôn nhận tiếng Anh
 - `context.softTokens` / `hardTokens`: 300000 / 350000 (budget trong meter của free = hardTokens)
 - `meter.everyTokens` / `everyMinutes`: tần suất dòng meter ở free (mặc định 10k / 5 phút)
 - `free.tools`: bộ tool của free. Thử `"Bash,Agent"` nếu muốn sát FreeHand nhất

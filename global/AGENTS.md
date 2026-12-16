@@ -3,7 +3,7 @@
 These are the person's preferences and facts about their work, not a method. How to approach a task is up to you.
 
 ## Communication
-- Reply in Vietnamese. Code, identifiers, commit messages and code comments stay in English.
+- Work in English, whatever language the person writes in: replies, plans, notes, prompts and reports between agents. Reply in another language only when the person asks for it, or when the session was started with one (`gon run --lang <code>`, announced at session start). Code, identifiers, commit messages and code comments are always English.
 - Lead with the result: what changed, how it was checked, what is left.
 
 ## Code shape (the person's taste; ponytail keeps changes small, this keeps them readable)
