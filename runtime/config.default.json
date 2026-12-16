@@ -1,16 +1,35 @@
 {
-  "defaultMode": "native",
-  "lang": "auto",
+  "defaultMode": "structured",
+  "routing": {
+    "enabled": true,
+    "overrideMarker": "#opus",
+    "fillMissing": {
+      "general-purpose": { "model": "sonnet" },
+      "claude": { "model": "sonnet" },
+      "Explore": { "model": "sonnet", "effort": "medium" }
+    },
+    "effortByModel": { "haiku": "medium", "sonnet": "high", "opus": "medium", "fable": "medium" },
+    "cap": { "implementer": "sonnet", "data-prober": "sonnet" }
+  },
   "context": {
-    "softTokens": 350000,
-    "hardTokens": 400000
+    "softTokens": 300000,
+    "hardTokens": 350000
   },
   "meter": {
-    "everyTokens": 20000,
-    "everyMinutes": 10
+    "everyTokens": 10000,
+    "everyMinutes": 5
   },
   "free": {
-    "tools": "Bash,Read,Edit,Write,Agent,Skill,ExitPlanMode,WebFetch,WebSearch",
-    "bareTools": "Bash,Agent"
+    "tools": "Bash,Read,Edit,Write,Agent,Skill,ExitPlanMode,WebFetch,WebSearch"
+  },
+  "bigFile": {
+    "maxMB": 5,
+    "allowReadLimit": 200,
+    "textExtensions": [".csv", ".tsv", ".json", ".jsonl", ".ndjson", ".log", ".sql", ".xml"],
+    "binaryExtensions": [".parquet", ".xlsx", ".xlsm", ".xls", ".arrow", ".feather", ".avro", ".orc", ".duckdb", ".sqlite", ".db"]
+  },
+  "planGate": {
+    "enabled": true,
+    "cooldownMinutes": 30
   }
 }
